@@ -32,8 +32,8 @@ filesystem beyond standard output. The realistic threats:
   terminal is responsible for its own sanitization.
   **On AGNOS** the test is per-fd on agnos 1.57.13 and later (darshana
   1.5.0's `tty_isatty` asks `fd_kind#111`), so piped names go out
-  byte-for-byte as on Linux. On older kernels (and under mirshi)
-  `tty_isatty` reports whether the console is up, so names are
+  byte-for-byte as on Linux. On older kernels (and under mirshi before
+  1.12.1) `tty_isatty` reports whether the console is up, so names are
   sanitized whenever it is, piped or not. Decoration and link targets
   (v1.8.1) take the other direction: they appear only where darshana's
   `tty_isatty_is_per_fd()` says that answer is about the fd, so a
@@ -49,7 +49,7 @@ filesystem beyond standard output. The realistic threats:
   `--local-time` offset). Sizes and modes are formatted from fixed
   alphabets. `--local-time` reads the zone file `TZ` names (under
   `$TZDIR` or `/usr/share/zoneinfo`, or an absolute path) or
-  `/etc/localtime`: size-capped at 1 MB and parsed with every count
+  `/etc/localtime`: size-capped at 64 KB (v1.8.3) and parsed with every count
   and index bounds-checked; anything that is not a valid TZif file
   falls back to a POSIX rule string or UTC. darshini is not setuid, so
   `TZ` naming an arbitrary file reads nothing the user couldn't.

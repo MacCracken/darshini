@@ -4,6 +4,112 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-24
+
+**`--git` on AGNOS** takes a relative path and follows links, as on Linux, and
+the grid in a terminal emulator's window there has that window's width. One
+`--git` repair on Linux, for a link shown as itself. Minor: on AGNOS a column
+appears, and a grid changes shape, where a caller may have relied on the old
+answer. Nothing else printed on Linux changes. Toolchain `6.7.18` →
+**`6.7.24`**, darshana `1.6.0` → **`1.8.1`**.
+
+### Added
+
+- **`--git` works on a relative path on AGNOS** (agnos 1.57.18 and later, the
+  first with a working directory). `darshini --git src` had no column there. The
+  path is joined to the working directory and `..` is removed from it as text,
+  as that kernel does it, so the directory judged is the one listed. On an older
+  kernel nothing changes: `--git` wants an absolute path, or the top of the
+  worktree.
+
+### Fixed
+
+- **`--git` through a link on AGNOS.** The path was kept as typed, so a listing
+  reached through a symlink was right only when the link led to a repository's
+  top. Otherwise its files were looked up under the link's name, in the
+  repository that holds the link: they read `?`, or `!` when the link was
+  ignored, and had no status when the link was in no repository. The links in
+  the path are followed now, one component at a time, at most 40, and the
+  listing has the status of the repository it is really in, or no column when it
+  is in none. Linux has done this since 1.4.1.
+- **A relative path that ends in `/.` or `/name/..` on AGNOS.** agnos 1.57.18
+  and later remove such an ending as text, so `link/.` is the link itself and
+  `f.py/.` is `f.py`. The icon and `--mime` rules read `.` as the entry's name
+  and gave `f.py/.` a plain file's icon and `application/octet-stream`. They
+  use the name the kernel does now, and so does `--git`.
+- **A link to a directory, shown as itself, was judged as that directory** on
+  Linux: `darshini -d --git link`, and the root line of `-T --git link`. A
+  tracked link could read `?`, `!` when the directory was ignored, a blank when
+  it was in `.git`, and nothing when it was in no repository. The status is the
+  link's own now, from the repository that holds it
+  ([ADR 0005](docs/adr/0005-git-status-semantics.md)), as it already was on
+  AGNOS for an absolute path. So an ignored link reads `!`, and a link in no
+  repository no longer gets a status from where it points. As before, a tree has
+  the column only when the directory it lists is in a repository, so `-T --git`
+  on a tracked link that leads out of every repository shows none.
+- `--mime`'s magic probe opens with no-follow on AGNOS, as on Linux. A name
+  swapped for a link between the stat and the open is refused, not read.
+
+### Changed
+
+- **The grid on AGNOS fits a terminal emulator's window** once the emulator has
+  given the window a size (darshana 1.8.0, agnos 1.57.17 and later). It took the
+  console's width, so its rows wrapped in a narrower window. A window with no
+  size still gets the console's.
+- darshana 1.8.1 needs cyrius 6.7.22 for an AGNOS build. At 6.7.18 that build
+  stops with `undefined function 'sys_chan_winsz'`, so the toolchain moved
+  first. The Linux floor stays 6.7.2.
+- The binaries are smaller at 6.7.24. The two released ones (DCE builds): x86_64
+  189,584 → 150,448 bytes, aarch64 410,680 → 338,880. Plain builds: x86_64
+  324,752 → 272,320, aarch64 410,680 → 341,952, agnos 336,960 → 284,648.
+- **Faster with the new compiler.** Every `cyrius bench` entry takes less time
+  than in 1.8.3 built by 6.7.18: 12 to 58 % less in the best of 24 alternating
+  runs. The machine was busy, so take the size of a gain as rough. Sorting 1,000
+  reversed names takes 1.01 → 0.69 ms, an icon lookup 901 → 405 ns, and
+  `-l /usr/bin` (2,465 entries) 14.3 → 11.9 ms of CPU
+  ([benchmarks](docs/benchmarks.md)).
+- CI and the release job download the toolchain installer to a file, then run
+  it. With `curl … | sh`, a failed download ran an empty script and passed.
+- `src/tz.cyr` is no longer pinned by commandress, which takes its zone from the
+  stdlib's `chrono_tz` since its 1.7.2. `tz_init()` and `tz_offset(t)` stay as
+  they are for all of 1.x. The header now says that a zone loaded inside an
+  allocation scope goes with that scope's memory.
+
+### Tests
+
+- Unit 598 → **640** on x86_64 and aarch64. agnos under mirshi 540 → **564**, and
+  584 in a run without `--root`, where mirshi lets a program make links.
+- **CI holds the agnos build to the x86_64 one**: `tests/parity.sh --agnos`, under
+  mirshi 1.14.0, on a pipe and under a PTY. mirshi 1.11.3 stays beside it for
+  the paths an older kernel takes.
+- `tests/parity.sh` covers 27 modes, up from 21: a directory of links, and links
+  as path arguments. Each also runs under a PTY 60 cells wide. The captures have
+  their own directory: two runs at once used to compare each other's output.
+- `tests/git-parity.sh` compares links with git, on x86_64 and agnos: listed
+  through, shown as themselves, and on agnos named with a `/.` or `/..` ending.
+  It also holds a worktree's top, a file reached through a link, and a link in
+  no repository.
+- `tests/agnos-live.sh` runs 54 checks, up from 30, and needs agnos 1.57.18 and
+  git, and no longer sgdisk. The new ones are `--git` from a working directory
+  and through links, paths that end in `/.` or `/..`, and the listing in emulator
+  windows of four widths and in one with no size. It also stops on a compiler
+  warning again: the pattern it looked for had stopped matching.
+
+### Verified
+
+- Against 1.8.3 on x86_64, stdout, stderr and exit code, on a pipe and under PTYs
+  60 and 200 cells wide: 18 of 1,449 captures differ, all of them the root line
+  of `-T --git` on a tracked link to a directory, which is the repair above. The
+  matrix holds hostile file names, every git state, `NO_COLOR` and `TZ`.
+- aarch64 (under `qemu-aarch64`), agnos (under mirshi 1.14.0) and the DCE build
+  each print what the x86_64 build prints in all 27 modes.
+- **On a real agnos 1.58.2 kernel**: 54 / 54 and the console listings, the 1.8.0
+  build undecorated there. The 1.8.3 build fails 14 of the 54: eleven on `--git`,
+  one on `--mime`, two on the window's width.
+- Eight defects planted in how a path argument and a tree's root line find their
+  status and name: seven fail a test, and the eighth changes no output.
+- Not run for this release: the Raspberry Pi step.
+
 ## [1.8.3] - 2026-11-06
 
 `src/tz.cyr` repairs, found when commandress pinned that file: a hostile zone

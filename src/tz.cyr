@@ -20,14 +20,18 @@
 # `EST5EDT `) is not a rule here, so it reads as UTC where glibc applies a
 # zone. `right/` zones are 27 seconds off, as above.
 #
-# THIS FILE IS PINNED FROM OUTSIDE (v1.8.2). commandress pulls it alone as
-# a tag-pinned source dep, `modules = ["src/tz.cyr"]`, so two things here
-# are a contract, not an internal detail:
+# THIS FILE CAN BE PINNED ON ITS OWN (v1.8.2), as a tag-pinned source dep
+# with `modules = ["src/tz.cyr"]`. commandress did, from 1.5.1 to 1.7.1; it
+# now takes its zone from the stdlib's chrono_tz (cyrius 6.7.23), which is
+# where a new program should look first. Two things here stay a contract
+# for all of 1.x, not an internal detail:
 #   * tz_init() and tz_offset(t) keep their names and meaning. tz_init()
 #     loads the zone and may be called any number of times, each call
 #     starting over; tz_offset(t) is seconds east of UTC at instant t, and
 #     0 when no zone loaded. A change to either is a breaking change for
-#     the consumer, whatever it does to darshini's own output.
+#     a consumer, whatever it does to darshini's own output. The zone is
+#     on the heap: when tz_init() runs inside an allocation scope
+#     (alloc_push), call tz_offset before that scope's memory is reset.
 #   * The file compiles against the stdlib alone, with no other darshini
 #     file and no darshana. It calls string, alloc, io, vec and syscalls;
 #     it may use fmt, str and chrono too, and nothing else (no fs, no
@@ -109,8 +113,8 @@ fn _tz_mdays(y, m): i64 {
 # ---------------------------------------------------------------- files
 #
 # TZ can name anything: a FIFO, a device, a directory, a file the size of
-# the disk. commandress reads it on every prompt redraw, where a hang
-# leaves the user with no prompt, so this is the guarded read of git.cyr's
+# the disk. A prompt may read it on every redraw, where a hang leaves the
+# user with no prompt, so this is the guarded read of git.cyr's
 # _git_slurp, and walk.cyr's stat / open wrappers, kept here so the file
 # needs neither (see the header):
 #   * stat first. A FIFO or a device has size 0 and is never opened; size
@@ -120,7 +124,7 @@ fn _tz_mdays(y, m): i64 {
 #     can be swapped in after the stat and open(2) on a FIFO with no writer
 #     blocks forever.
 #   * agnos: the plain calls. It has none of those flags and a stub fstat
-#     (`sys_fstat` is `return 0 - 1`), so the checks cannot apply, and stat
+#     (`sys_fstat` only ever declines), so the checks cannot apply, and stat
 #     and open take the path's length. No zone database there means no
 #     file loads, which is UTC.
 # STAT_SIZE and STAT_MODE are the stdlib's per-target offsets: st_mode is
@@ -706,7 +710,7 @@ fn _tz_rule_offset(r, t): i64 {
 # ---------------------------------------------------------------- API
 
 # Load the zone: see the header for the order. Each call starts over, so
-# a caller may repeat it, as commandress does per redraw. (A contract.)
+# a caller may repeat it, as a prompt does per redraw. (A contract.)
 fn tz_init(): i64 {
     _tz_on = 0;
     var tz = getenv("TZ");

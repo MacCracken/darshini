@@ -107,8 +107,11 @@ jobs:
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          # Downloaded first, then run: a failed download piped into sh runs an
+          # empty script, exits 0, and the job dies later at `cyrius: not found`.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Verify toolchain layout
@@ -130,8 +133,8 @@ jobs:
         # v1.8.0: x86_64 and aarch64 (cross-compiled; the toolchain ships
         # cycc_aarch64). On aarch64 CYRIUS_DCE=1 NOP-fills the dead code
         # rather than compacting it (cyrius has no aarch64 compaction repair
-        # model yet), so that binary is no smaller — but it is the bytes the
-        # next step checks.
+        # model yet), so that binary stays about as large as a plain build
+        # — but it is the bytes the next step checks.
         run: |
           set -e
           BIN="${{ github.event.repository.name }}"
@@ -143,7 +146,7 @@ jobs:
       - name: The aarch64 release binary matches x86_64's (qemu)
         # CI gates the aarch64 build's output on every push; this checks the
         # bytes actually shipped: the DCE aarch64 binary against the DCE
-        # x86_64 one, over tests/parity.sh's 21 modes, pipe + PTY. (Real
+        # x86_64 one, over tests/parity.sh's 27 modes, pipe + PTY. (Real
         # hardware is a release step: state.md, "aarch64 on a Raspberry Pi".)
         run: |
           set -e

@@ -25,7 +25,12 @@ jobs:
       # — CLAUDE.md's "no hardcoded toolchain versions" is about cyrius,
       # whose pin stays in cyrius.cyml. The release binary is checked
       # against the release's own SHA256SUMS before it runs.
-      MIRSHI_VERSION: "1.11.3"
+      MIRSHI_VERSION: "1.14.0"
+      # An older one, kept on purpose: it has no lstat#102, console_mode#110,
+      # fd_kind#111 or getcwd#113, so it stands for a kernel before 1.56.53
+      # and runs darshini's fallbacks there (stat#33, no decoration, no
+      # --git for a relative path).
+      MIRSHI_OLD_VERSION: "1.11.3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -47,8 +52,11 @@ jobs:
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          # Downloaded first, then run: a failed download piped into sh runs an
+          # empty script, exits 0, and the job dies later at `cyrius: not found`.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Verify toolchain layout
@@ -137,10 +145,10 @@ jobs:
           done
 
       - name: aarch64 — suite, fuzz and output parity under qemu
-        # v1.4.2. The aarch64 build is not yet a declared target, but its
-        # output has matched x86_64's byte-for-byte since v1.4.0; this keeps
-        # it that way: the full suite, the fuzz harness, and tests/parity.sh
-        # (21 modes, pipe + PTY, bytes and exit codes) against the x86_64
+        # v1.4.2. aarch64 is a declared target since v1.8.0, and its output
+        # has matched x86_64's byte-for-byte since v1.4.0; this keeps it
+        # that way: the full suite, the fuzz harness, and tests/parity.sh
+        # (27 modes, pipe + PTY, bytes and exit codes) against the x86_64
         # binary. Through v1.4.1 CI only compiled it.
         run: |
           set -e
@@ -157,23 +165,62 @@ jobs:
         # gate; v1.4.1 compiled it. Now the suite (every assertion — the
         # two errno checks assert agnos's flat -1 there) and the fuzz
         # harness run under mirshi, plus a listing smoke of the agnos binary.
+        #
+        # v1.9.0: under two mirshis. The newer one has lstat#102 and the
+        # per-fd terminal calls, so tests/parity.sh can require the agnos
+        # build to print what the x86_64 build does — links as themselves,
+        # color, icons, the grid, link targets under a PTY, none of it on a
+        # pipe. The older one keeps the fallbacks for an older kernel under
+        # test: links read as their targets, and nothing decorated even under
+        # a PTY.
         run: |
           set -e
           D="$(mktemp -d)"
-          base="https://github.com/MacCracken/mirshi/releases/download/$MIRSHI_VERSION"
-          curl -sSfL -o "$D/mirshi" "$base/mirshi"
-          curl -sSfL -o "$D/SHA256SUMS" "$base/SHA256SUMS"
-          want=$(awk '$2 == "build/mirshi" || $2 == "mirshi" { print $1 }' "$D/SHA256SUMS")
-          got=$(sha256sum "$D/mirshi" | awk '{ print $1 }')
-          test -n "$want" && test "$want" = "$got" \
-            || { echo "::error::mirshi $MIRSHI_VERSION checksum mismatch (want '$want', got '$got')"; exit 1; }
-          chmod +x "$D/mirshi"
-          "$D/mirshi" --root "$PWD" build/tests-agnos | tee /tmp/agnos_tests
-          grep -qE '^[0-9]+ passed, 0 failed' /tmp/agnos_tests || { echo "agnos suite failed"; exit 1; }
-          "$D/mirshi" --root "$PWD" build/fuzz-agnos
-          "$D/mirshi" --root "$PWD" build/darshini-agnos -F src > /tmp/agnos_ls
-          grep -qx 'main.cyr' /tmp/agnos_ls || { echo "agnos listing smoke failed:"; cat /tmp/agnos_ls; exit 1; }
-          echo "MIRSHI=$D/mirshi" >> "$GITHUB_ENV"
+          for v in "$MIRSHI_VERSION" "$MIRSHI_OLD_VERSION"; do
+            mkdir "$D/$v"
+            base="https://github.com/MacCracken/mirshi/releases/download/$v"
+            curl -sSfL --retry 5 --retry-all-errors -o "$D/$v/mirshi" "$base/mirshi"
+            curl -sSfL --retry 5 --retry-all-errors -o "$D/$v/SHA256SUMS" "$base/SHA256SUMS"
+            want=$(awk '$2 == "build/mirshi" || $2 == "mirshi" { print $1 }' "$D/$v/SHA256SUMS")
+            got=$(sha256sum "$D/$v/mirshi" | awk '{ print $1 }')
+            test -n "$want" && test "$want" = "$got" \
+              || { echo "::error::mirshi $v checksum mismatch (want '$want', got '$got')"; exit 1; }
+            chmod +x "$D/$v/mirshi"
+            echo "== mirshi $v"
+            "$D/$v/mirshi" --root "$PWD" build/tests-agnos | tee /tmp/agnos_tests
+            grep -qE '^[0-9]+ passed, 0 failed' /tmp/agnos_tests || { echo "agnos suite failed"; exit 1; }
+            "$D/$v/mirshi" --root "$PWD" build/fuzz-agnos
+            "$D/$v/mirshi" --root "$PWD" build/darshini-agnos -F src > /tmp/agnos_ls
+            grep -qx 'main.cyr' /tmp/agnos_ls || { echo "agnos listing smoke failed:"; cat /tmp/agnos_ls; exit 1; }
+          done
+          # Once more without --root: only then does mirshi let a program make
+          # a symlink, and the cases that follow links need some.
+          "$D/$MIRSHI_VERSION/mirshi" build/tests-agnos > /tmp/agnos_links 2>&1 || true
+          grep -E '^[0-9]+ passed, 0 failed' /tmp/agnos_links || { cat /tmp/agnos_links; exit 1; }
+          test "$(grep -oE '^[0-9]+ passed' /tmp/agnos_links | cut -d' ' -f1)" \
+            -gt "$(grep -oE '^[0-9]+ passed' /tmp/agnos_tests | cut -d' ' -f1)" \
+            || { echo "agnos: the link cases did not run"; exit 1; }
+          new="$D/$MIRSHI_VERSION/mirshi --root $PWD build/darshini-agnos"
+          old="$D/$MIRSHI_OLD_VERSION/mirshi --root $PWD build/darshini-agnos"
+          sh tests/parity.sh --agnos ./build/${{ github.event.repository.name }} "$new"
+          # The older kernel's fallbacks: a link reads as what it points to
+          # (one to a directory is a `d` row), and a terminal gets a plain
+          # listing, one entry per line.
+          rm -rf build/agnos-links
+          mkdir -p build/agnos-links/d
+          ln -s d build/agnos-links/to_d
+          $new -l build/agnos-links 2> /dev/null | grep '^lrwx.* to_d$' > /dev/null \
+            || { echo "agnos: to_d is not listed as a link"; exit 1; }
+          $old -l build/agnos-links 2> /dev/null | grep '^drwx.* to_d$' > /dev/null \
+            || { echo "agnos, older kernel: to_d is not listed by stat#33"; exit 1; }
+          script -qec "$new build/agnos-links" /dev/null > /tmp/agnos_tty
+          od -An -tx1 /tmp/agnos_tty | grep ' 1b' > /dev/null \
+            || { echo "agnos: a terminal's listing is not decorated"; exit 1; }
+          script -qec "$old build/agnos-links 2> /dev/null" /dev/null | tr -d '\r' > /tmp/agnos_tty
+          printf 'd\nto_d\n' | cmp - /tmp/agnos_tty \
+            || { echo "agnos, older kernel: a terminal's listing is not plain:"; cat -v /tmp/agnos_tty; exit 1; }
+          rm -rf build/agnos-links
+          echo "MIRSHI=$D/$MIRSHI_VERSION/mirshi" >> "$GITHUB_ENV"
 
       - name: Smoke — listing of the checkout
         # M1 acceptance check: built binary actually lists the
@@ -362,9 +409,10 @@ jobs:
           timeout 10 "$B" -l "$T" > /tmp/mt
           # Every `od | grep` in this file reads to EOF (`> /dev/null`, not
           # `-q`): on ubuntu-26.04 od is uutils, which writes line by line
-          # and dies of SIGPIPE when grep -q stops early, and run: blocks
-          # are pipefail — a positive check then fails and a negative one
-          # can pass vacuously (v1.6.1).
+          # and dies of SIGPIPE when grep -q stops early. GitHub runs these
+          # blocks with plain `bash -e`; under pipefail (`shell: bash`, or a
+          # step copied into a script that sets it) a positive check would
+          # then fail and a negative one could pass vacuously (v1.6.1).
           if od -An -tx1 /tmp/mt | grep -E ' (1b|9b)( |$)' > /dev/null; then echo "control byte from an mtime:"; od -c /tmp/mt; exit 1; fi
           grep -q '????-??-?? ??:?? f$' /tmp/mt || { echo "no placeholder:"; cat /tmp/mt; exit 1; }
 
@@ -497,7 +545,7 @@ jobs:
           sh tests/tz-parity.sh
 
       - name: tz standalone — src/tz.cyr with no other darshini file
-        # v1.8.2. commandress pins src/tz.cyr alone, and darshini's own build
+        # v1.8.2. src/tz.cyr can be pinned alone, and darshini's own build
         # compiles every file together, so it cannot see a dependency creeping
         # in. This builds the file in a scratch project from the stdlib modules
         # its header allows, for x86_64, aarch64 and agnos, with and without

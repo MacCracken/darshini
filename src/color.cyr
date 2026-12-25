@@ -200,9 +200,10 @@ fn compute_decor(entries, dir_str, want_color, want_icons, git_ctx, want_mime, w
 #   * it is lstat'd as is (no join), so a symlink argument shows as one;
 #   * icon, mime and ignore rules see its last component (`d_basename`);
 #   * git status is per argument, since each may sit in a different
-#     repository: git_open (cached per repository) and
-#     `git_status_for_root`. The column appears when `want_git` is set and
-#     at least one argument is in a repository; the rest show ' '.
+#     repository: git_open, or git_open_link for a symlink (cached per
+#     repository), and `git_status_for_root`. The column appears when
+#     `want_git` is set and at least one argument is in a repository; the
+#     rest show ' '.
 # Through v1.5.0 a file argument was echoed undecorated (`darshini *`
 # colored the directories' contents but not the files it was handed), and
 # `-l a b c` rendered each row on its own, so sizes did not line up.
@@ -228,6 +229,11 @@ fn compute_decor_args(paths, want_color, want_icons, want_git, want_mime, want_c
         var p = vec_get(paths, i);
         var cp = str_data(p);
         var base = d_basename(cp);
+        #ifdef CYRIUS_TARGET_AGNOS
+        # agnos cleans a relative path as text, so `f.py/.` is f.py there and
+        # the name rules must not see `.`. (Linux refuses such a path.)
+        base = d_basename(_git_make_absolute(cp));
+        #endif
         var stat_buf = alloc(144);
         var rc = lstat_path(cp, stat_buf);
         var c = 0;
@@ -249,7 +255,9 @@ fn compute_decor_args(paths, want_color, want_icons, want_git, want_mime, want_c
             }
             if (want_icons == 1) { ic = icon_for_entry(base, mode); }
             if (want_git == 1) {
-                var ctx = git_open(cp);
+                var ctx = 0;
+                if (fmt == S_IFLNK) { ctx = git_open_link(cp); }
+                else                { ctx = git_open(cp); }
                 if (ctx != 0) {
                     any_git = 1;
                     var is_dir = 0;
@@ -353,9 +361,9 @@ fn compute_decor_args(paths, want_color, want_icons, want_git, want_mime, want_c
 # probe `term_width` makes. On AGNOS >= 1.57.13 (darshana >= 1.5.0) it
 # answers about the fd too — fd_kind#111: the console or a terminal
 # emulator's #97 channel — so a listing piped to a file is written raw,
-# as on Linux. On older kernels (and under mirshi, which lacks the
-# call) it answers whether the CONSOLE is up, so a redirected listing
-# is sanitized too: the safe failure for a terminal-safety control.
+# as on Linux. On older kernels (and under mirshi before 1.12.1, which
+# lacks the call) it answers whether the CONSOLE is up, so a redirected
+# listing is sanitized too: the safe failure for a terminal-safety control.
 # See term_width for why decoration takes the opposite default.
 var _sanitize_names = 0;
 var _sanitize_errs = 0;

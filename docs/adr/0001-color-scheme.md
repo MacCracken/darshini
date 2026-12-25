@@ -64,7 +64,7 @@ test below is darshana's `tty_winsize` on fd 1 — the same
   AND `--no-color` was not passed. On AGNOS (v1.8.1; off there
   through v1.8.0) the TTY test is darshana's `tty_isatty`, and only
   where `tty_isatty_is_per_fd()` says it answers about fd 1 (agnos
-  1.57.13 and later): on an older kernel, and under mirshi, it
+  1.57.13 and later): on an older kernel, and under mirshi before 1.12.1, it
   answers for the console, so color stays off there.
 - **Pipe default**: stdout is not a TTY → off (no escapes emitted
   at all — script consumers see plain bytes). Same gate as M3's

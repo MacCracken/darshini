@@ -12,7 +12,8 @@
   ([ADR 0001](../adr/0001-color-scheme.md)), mime precedence
   ([ADR 0003](../adr/0003-mime-detection.md)), tree shape
   ([ADR 0004](../adr/0004-tree-mode.md)), and `tz_init()` /
-  `tz_offset(t)` in `src/tz.cyr`, which commandress pins from outside.
+  `tz_offset(t)` in `src/tz.cyr`, which another program can pin on its
+  own (commandress did, until its 1.7.2).
 - **Breaking** (→ 2.0): a change to the exit code or default output
   bytes of a *correct* run (CLAUDE.md). Fixing output that was wrong —
   a lying `--git` column, a trailing pad, a raw control byte — is
@@ -24,7 +25,7 @@
 
 ## Path
 
-No 1.x release is scheduled past 1.8.3: what remains waits on an
+No 1.x release is scheduled past 1.9.0: what remains waits on an
 upstream change (below), and is scheduled when it lands.
 
 ### Waiting on upstream
@@ -34,11 +35,6 @@ Scheduled when the dependency lands, not before.
 - **macOS / BSD**: needs [darshana](https://github.com/MacCracken/darshana)
   arms for `tty_winsize` / `tty_isatty`; the stdlib has the stat layouts
   and `getdirentries`.
-- **AGNOS in CI**: mirshi 1.11.3 has no lstat#102, console_mode#110 or
-  fd_kind#111, so the agnos runs under mirshi exercise only darshini's
-  fallbacks (stat#33, no decoration); the lstat path and AGNOS
-  decoration are checked by `tests/agnos-live.sh` as a release step. A
-  mirshi that emulates them would let CI cover both.
 
 ### 2.0 — when it comes
 

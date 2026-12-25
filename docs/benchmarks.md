@@ -234,3 +234,45 @@ Whole listings, 1.5.0 vs 1.6.0 (best of three): `-l` on 5,000 entries
 grid's cell widths cost nothing for ASCII names (one byte scan, no vec);
 only a listing holding a multibyte name decodes UTF-8.
 
+## v1.9.0 refresh — 2026-12-25: cyrius 6.7.24
+
+The benchmarked functions are the same as in 1.8.3; the compiler moved from
+6.7.18 to 6.7.24 and darshana from 1.6.0 to 1.8.1. Each side was built by its
+own pinned compiler, on the same machine (a Ryzen 7 5800H), alternating, best of
+24. The machine was busy with other work, so compare the two columns with each
+other and not with the sections above. The gains are rough for the same reason:
+two shorter comparisons that day, best of nine and best of five, also had every
+entry faster, but one entry (`pick_cols` 1k@10) has moved by more than 20 points
+between comparisons.
+
+| Path | 1.8.3 | 1.9.0 | Less time |
+|---|---|---|---|
+| `sort_entries` best=5 | 973 ns | 608 ns | 38 % |
+| `sort_entries` best=100 | 21.8 µs | 13.1 µs | 40 % |
+| `sort_entries` best=1000 | 203 µs | 125 µs | 38 % |
+| `sort_entries` worst=100 | 68.5 µs | 44.7 µs | 35 % |
+| `sort_entries` worst=1000 | 1.01 ms | 690 µs | 32 % |
+| `pick_cols` 1k@80, no decoration | 580 µs | 406 µs | 30 % |
+| `pick_cols` 1k@200, icons + git | 436 µs | 263 µs | 40 % |
+| `pick_cols` 1k@10, the widest does not fit | 106 µs | 68.3 µs | 36 % |
+| `path_join` (the stdlib's) | 595 ns | 298 ns | 50 % |
+| `_path_join_into` | 158 ns | 67 ns | 58 % |
+| `color_for_mode` (dir) | 6.2 ns | 3.6 ns | 43 % |
+| `icon_for_entry` `.cyr` | 901 ns | 405 ns | 55 % |
+| `mime_for_entry` `.md` | 1,328 ns | 807 ns | 39 % |
+| `_ig_list_match`, no match | 1,088 ns | 802 ns | 26 % |
+| `_ig_list_match`, `*.py[cod]` hit | 1,240 ns | 842 ns | 32 % |
+| `wildmatch` `**/a*b/**` vs a 6-level path | 778 ns | 524 ns | 33 % |
+| `format_mtime` UTC | 123 ns | 98 ns | 20 % |
+| `format_mtime --local-time` (transition table) | 248 ns | 217 ns | 12 % |
+| `format_mtime --local-time` (year 2100, footer rule) | 473 ns | 320 ns | 32 % |
+
+Whole listings with the release (DCE) builds, CPU time, best of 40:
+
+| Command | 1.8.3 | 1.9.0 |
+|---|---|---|
+| `-l /usr/bin` (2,465 entries) | 14.3 ms | 11.9 ms |
+| `-l --mime /usr/bin` | 15.5 ms | 12.7 ms |
+| `-l --local-time /usr/bin` | 15.8 ms | 12.4 ms |
+| `-T --git` on this repository | 3.8 ms | 3.3 ms |
+| `-l` on one file | 0.35 ms | 0.31 ms |

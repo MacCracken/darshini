@@ -45,7 +45,7 @@ Second member of the terminal-aesthetics set:
 
 ## Status
 
-**v1.6.0 stable** — current state in
+**v1.9.0 stable** — current state in
 [state.md](docs/development/state.md), the plan in
 [roadmap.md](docs/development/roadmap.md). v1.0 contract frozen
 ([ADR 0001](docs/adr/0001-color-scheme.md) /
@@ -58,7 +58,7 @@ additions, fixes and performance. Audits:
 [2026-10-15](docs/audit/2026-10-15-audit.md). Targets: Linux
 x86_64, Linux aarch64 (since 1.8.0; each release ships both
 binaries, and the aarch64 output is byte-identical to x86_64's) and
-AGNOS (decorated on the console since 1.8.1, on agnos 1.57.13 and
+AGNOS (decorated on a terminal since 1.8.1, on agnos 1.57.13 and
 later). On a terminal,
 untrusted names (and metadata) are neutralized before they reach the
 screen (see [SECURITY.md](SECURITY.md)).
@@ -120,7 +120,7 @@ Feature surface:
   directory — named on stderr, as `ls` does; on agnos with lstat#102).
 
 Next: see the [roadmap](docs/development/roadmap.md) — 2.0 (link
-targets on pipes); macOS / BSD wait on darshana.
+targets on pipes); macOS / BSD wait on darshana's terminal calls there.
 
 ## Build
 
@@ -142,7 +142,7 @@ A release ships one static binary per architecture — x86_64 and, since
 beside them ([releases](https://github.com/MacCracken/darshini/releases)):
 
 ```sh
-v=1.8.0                                                # the release you want
+v=1.9.0                                                # the release you want
 a="darshini-$v-$(uname -m)-linux"
 curl -fLO "https://github.com/MacCracken/darshini/releases/download/$v/$a"
 curl -fLO "https://github.com/MacCracken/darshini/releases/download/$v/SHA256SUMS"

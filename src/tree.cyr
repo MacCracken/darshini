@@ -338,10 +338,19 @@ fn render_tree(root_cstr, max_depth, want_long, want_human, want_color, want_ico
     store64(&cl_slot, 0);
     if (rc >= 0) {
         var root_name = str_from(root_cstr);
+        # The tree under a symlink belongs to the directory it points to;
+        # the root line shows the link itself, which may be tracked in
+        # another repository, or in none (a blank status). The column is the
+        # listed directory's: a tree outside every repository has none, and
+        # then a tracked link's root line has none either (ADR 0005 §8).
+        var root_git = git_ctx;
+        if (git_ctx != 0) {
+            if ((load32(stat_buf + STAT_MODE) & S_IFMT) == S_IFLNK) { root_git = git_open_link(root_cstr); }
+        }
         # rel_prefix = 0 marks this as the listing root itself (see
         # _tree_decor). The recursion below passes an empty Str, not 0,
         # because the root's children DO use bare basenames.
-        _tree_decor(stat_buf, root_cstr, root_name, want_color, want_icons, git_ctx, want_classify,
+        _tree_decor(stat_buf, root_cstr, root_name, want_color, want_icons, root_git, want_classify,
           &col_slot, &ic_slot, &gc_slot, &cl_slot, 0);
     }
     var icon_pad = 0;

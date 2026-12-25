@@ -37,13 +37,14 @@ fn term_width(): i64 {
     # pipe or a file too, and agnsh implements `>` and `|` (redirect #62).
     # Measured at v1.4.0 under mirshi, taking the console width here put
     # SGR escapes, Nerd Font glyphs and a grid into `darshini > out.txt`.
-    # That is still what an older kernel or mirshi would do, so there the
-    # probe answers 0 and this stays 0.
+    # That is still what an older kernel, or mirshi before 1.12.1, would
+    # do, so there the probe answers 0 and this stays 0.
     #
-    # The width is winsize#60's, which is the CONSOLE's grid even on a
-    # terminal emulator's channel (ADR 0008's caveat): in a window
-    # narrower than the console the grid's rows wrap. Decided 2026-10-28
-    # — the grid at the console width, rather than one column on agnos.
+    # The width is the terminal's own (v1.9.0): the console's grid on the
+    # console, and in a terminal emulator's window the size the emulator
+    # gave it (darshana 1.8.0, agnos >= 1.57.17). A window whose emulator
+    # never set a size still answers with the console's grid, as every
+    # window did through v1.8.3, so rows wrap if it is narrower.
     # A terminal whose size reads as 0 or fails gets the classic 80.
     if (tty_isatty_is_per_fd() != 1) { return 0; }
     if (tty_isatty(STDOUT_FD) != 1) { return 0; }

@@ -7,8 +7,8 @@
 #
 # Stdlib auto-included via cyrius.cyml [deps].stdlib.
 # Includes are in dependency order, by convention (cycc resolves a call
-# to a function defined later — probed on 6.7.9 and 6.7.18 — so this is
-# for the reader):
+# to a function defined later — probed on 6.7.9, 6.7.18 and 6.7.24 — so
+# this is for the reader):
 # walk.cyr defines d_write and the ModeBit enum used by everything after
 # it, icons.cyr defines icon_for_entry used by color.cyr's compute_decor,
 # color.cyr defines emit_decorated / emit_error used by the emit paths
@@ -455,8 +455,8 @@ fn main(): i64 {
     # v1.7.0: `-l` shows ` -> target` for a symlink on a terminal only —
     # and, since v1.8.1, only where that answer is about fd 1 itself
     # (darshana's tty_isatty_is_per_fd: always on Linux; agnos >= 1.57.13).
-    # On an older agnos and under mirshi tty_isatty answers for the
-    # console, so `darshini -l > file` would get targets. Sanitization
+    # On an older agnos (and mirshi before 1.12.1) tty_isatty answers for
+    # the console, so `darshini -l > file` would get targets. Sanitization
     # above keeps the console answer: there it fails safe.
     var link_targets = tty_isatty(STDOUT_FD);
     if (tty_isatty_is_per_fd() != 1) { link_targets = 0; }

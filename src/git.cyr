@@ -71,7 +71,7 @@ fn _be_u16(buf, off): i64 {
 # `..` components are deliberately LEFT IN PLACE: resolving them
 # lexically would rewrite "/a/link/.." to "/a" when `link` points into
 # a different repo. Since v1.4.1 this only matters on the fallback
-# path — `_git_physical` asks the kernel for the real directory first.
+# path — `_git_physical` finds the real directory first.
 fn _git_normalize_abs(p): i64 {
     var plen = strlen(p);
     var out = alloc(plen + 2);
@@ -116,21 +116,58 @@ fn _git_normalize_abs(p): i64 {
     return out;
 }
 
+# `p` (a path _git_normalize_abs made) with each `..` removed together
+# with the component before it, in place. At the root a `..` has nothing
+# to remove. This is how agnos reads a RELATIVE path: it joins it to the
+# working directory and cleans the text, before any link is followed.
+fn _git_fold_dotdot(p): i64 {
+    var n = strlen(p);
+    var r = 0;                 # reading: p[r] is the '/' before a component
+    var w = 0;
+    var e = 0;
+    var up = 0;
+    while (r < n) {
+        e = r + 1;
+        while (e < n) {
+            if (load8(p + e) == 47) { break; }
+            e = e + 1;
+        }
+        up = 0;
+        if (e - r == 3) { if (memeq(p + r, "/..", 3) == 1) { up = 1; } }
+        if (up == 1) {
+            while (w > 0) {
+                w = w - 1;
+                if (load8(p + w) == 47) { break; }
+            }
+        } else {
+            while (r < e) {
+                store8(p + w, load8(p + r));
+                w = w + 1;
+                r = r + 1;
+            }
+        }
+        r = e;
+    }
+    if (w == 0) { store8(p, 47); w = 1; }
+    store8(p + w, 0);
+    return p;
+}
+
 # Return the absolute version of a path cstr. If already
 # absolute (starts with '/'), returns a normalized copy.
-# Else, prepends cwd + '/' and normalizes. Doesn't resolve `..`
-# or symlinks — the lexical fallback behind `_git_physical`.
+# Else, prepends cwd + '/' and normalizes. Doesn't resolve
+# symlinks, nor `..` in a path Linux reads.
 fn _git_make_absolute(p): i64 {
     if (load8(p) == 47) { return _git_normalize_abs(p); }
     #ifdef CYRIUS_TARGET_AGNOS
-    # agnos has no getcwd (no per-process cwd in the userland ABI —
-    # "CWD is userland-owned, absolute paths"). A relative listing
-    # path therefore can't be anchored to a repo root, so `--git` is
-    # only available when an absolute path is passed. Returning `p`
-    # unchanged makes _git_discover's walk-up bail (no absolute
-    # anchor) → git_open returns 0 → the column silently doesn't
-    # appear, exactly as the M7 out-of-repo acceptance criterion.
-    return p;
+    # v1.9.0: agnos has a working directory per process since 1.57.18
+    # (getcwd#113). An older kernel has none, and sys_getcwd says so with a
+    # negative: `p` goes back unchanged, _git_discover's walk-up finds no
+    # absolute anchor, and the column doesn't appear, as outside a
+    # repository. Through v1.8.3 that was the answer on every agnos.
+    var acwd = alloc(4096);
+    if (sys_getcwd(acwd, 4096) <= 0) { return p; }
+    return _git_fold_dotdot(_git_normalize_abs(_git_path(acwd, p)));
     #else
     var cwd_buf = alloc(4096);
     var n = syscall(SYS_GETCWD, cwd_buf, 4096);
@@ -147,6 +184,84 @@ fn _git_make_absolute(p): i64 {
     return _git_normalize_abs(out);
     #endif
 }
+
+# Links followed before the path counts as a loop: Linux's own bound.
+var _GIT_LINK_MAX = 40;
+
+# The real path of `abs` (an absolute cstr): every symlink in it, the last
+# component's too, replaced by where it points, and every `..` taken from
+# the real directory before it, component by component as a kernel walks
+# them. A fresh cstr; 0 for a loop or a path too long to hold. A component
+# that isn't there stays as written: callers ask about paths they have
+# already stat'd. agnos has no /proc to ask, so this answers there; it
+# compiles on every target so the tests can hold it against Linux's kernel.
+fn _git_follow_links(abs): i64 {
+    var out = alloc(4097);
+    var link = alloc(4097);
+    var w = 0;
+    var rest = abs;
+    var links = 0;
+    var cs = 0;
+    var ce = 0;
+    var kind = 0;                                # 0 a name, 1 '.' or empty, 2 '..'
+    var n = 0;
+    while (load8(rest) != 0) {
+        cs = 0;
+        while (load8(rest + cs) == 47) { cs = cs + 1; }
+        ce = cs;
+        while (load8(rest + ce) != 0) {
+            if (load8(rest + ce) == 47) { break; }
+            ce = ce + 1;
+        }
+        kind = 0;
+        if (ce == cs) { kind = 1; }
+        if (ce - cs == 1) { if (load8(rest + cs) == 46) { kind = 1; } }
+        if (ce - cs == 2) { if (memeq(rest + cs, "..", 2) == 1) { kind = 2; } }
+        if (kind == 2) {
+            while (w > 0) {
+                w = w - 1;
+                if (load8(out + w) == 47) { break; }
+            }
+        }
+        if (kind == 0) {
+            if (w + 1 + ce - cs > 4095) { return 0; }
+            store8(out + w, 47);
+            memcpy(out + w + 1, rest + cs, ce - cs);
+            store8(out + w + 1 + ce - cs, 0);
+            n = d_readlink(out, link, 4096);
+            if (n > 0) {
+                links = links + 1;
+                if (links > _GIT_LINK_MAX) { return 0; }
+                store8(link + n, 0);
+                # The target takes the link's place, from the directory the
+                # link is in, or from the root when it is absolute.
+                if (load8(link) == 47) { w = 0; }
+                rest = _git_path(link, rest + ce);
+                ce = 0;
+            } else {
+                w = w + 1 + ce - cs;
+            }
+        }
+        rest = rest + ce;
+    }
+    if (w == 0) { store8(out, 47); w = 1; }
+    store8(out + w, 0);
+    return out;
+}
+
+#ifdef CYRIUS_TARGET_AGNOS
+# The real path of directory `dir_cstr`, or 0 if it can't be had (not a
+# directory, or a relative path on a kernel with no working directory).
+# v1.9.0: through v1.8.3 agnos kept the path as typed, so a listing reached
+# through a symlink into another repository was matched against the index
+# of the repository that holds the link, and every row showed '?'.
+fn _git_dir_physical(dir_cstr): i64 {
+    if (_git_is_dir(dir_cstr) == 0) { return 0; }
+    var abs = _git_make_absolute(dir_cstr);
+    if (load8(abs) != 47) { return 0; }
+    return _git_follow_links(abs);
+}
+#endif
 
 #ifndef CYRIUS_TARGET_AGNOS
 # The kernel's absolute path for directory `dir_cstr`, or 0 if it can't
@@ -173,7 +288,7 @@ fn _git_dir_physical(dir_cstr): i64 {
     }
     store8(&lp + 14 + nd, 0);
     var out = alloc(4097);
-    var n = sys_readlink(&lp, out, 4096);
+    var n = d_readlink(&lp, out, 4096);
     sys_close(fd);
     if (n <= 0) { return 0; }
     if (n >= 4096) { return 0; }
@@ -193,15 +308,24 @@ fn _git_dir_physical(dir_cstr): i64 {
 # A, `darshini --git link` (link -> B/src) used A's, while `cd link;
 # darshini --git` used B's. git resolves the physical cwd, so now does
 # this. A directory resolves whole; for a non-directory (`-l --git
-# file`), its parent resolves and the name is re-attached unresolved —
-# a symlink is tracked as itself. Falls back to the lexical
-# `_git_make_absolute` when /proc can't answer, and always on agnos.
+# file`), `_git_physical_name` resolves the parent only.
 fn _git_physical(p): i64 {
-    #ifndef CYRIUS_TARGET_AGNOS
     var whole = _git_dir_physical(p);
     if (whole != 0) { return whole; }
-    # Not a directory: split off the last component (ignoring trailing
-    # '/'), resolve the parent, re-attach the name.
+    return _git_physical_name(p);
+}
+
+# The physical path of `p` as a NAME: its parent resolved, the last
+# component (ignoring trailing '/') re-attached unresolved — a symlink is
+# tracked as itself. Falls back to the lexical `_git_make_absolute` when
+# `_git_dir_physical` can't answer for the parent.
+fn _git_physical_name(p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    # agnos cleans a relative path as text before it looks at it, so the last
+    # component is the cleaned path's: `link/.` and `link/x/..` name `link`,
+    # and `.` names the working directory, which may be a link too.
+    p = _git_make_absolute(p);
+    #endif
     var e = strlen(p);
     var trimming = 1;
     while (trimming == 1) {
@@ -244,7 +368,6 @@ fn _git_physical(p): i64 {
             return out;
         }
     }
-    #endif
     return _git_make_absolute(p);
 }
 
@@ -956,7 +1079,30 @@ fn _git_load(repo): i64 {
 # is unusable (v1.4.1), or when it is not the user's (v1.5.0).
 fn git_open(listing_cstr): i64 {
     var listing_abs = _git_physical(listing_cstr);
-    var repo = _git_discover(listing_abs);
+    return _git_open_from(listing_abs, listing_abs);
+}
+
+# git_open for symlink `p` shown as itself: a path argument, or the `-T`
+# root line. git tracks a link by its own name, so the repository is the
+# one the link is in and the path is the link's. Through v1.8.3 a link to
+# a directory went through git_open, which answers for the directory it
+# points to, and a tracked link showed '?' (ADR 0005 §8).
+fn git_open_link(p): i64 {
+    var abs = _git_physical_name(p);
+    var cut = _git_last_slash(abs, strlen(abs));
+    if (cut < 0) { return 0; }                   # a relative path that found no anchor
+    var dir = "/";
+    if (cut > 0) {
+        dir = alloc(cut + 1);
+        memcpy(dir, abs, cut);
+        store8(dir + cut, 0);
+    }
+    return _git_open_from(dir, abs);
+}
+
+# The context for `listing_abs`, in the repository found from `dir_abs` up.
+fn _git_open_from(dir_abs, listing_abs): i64 {
+    var repo = _git_discover(dir_abs);
     if (repo == 0) { return 0; }
     var gitdir = load64(repo + 8);
     var base = 0;

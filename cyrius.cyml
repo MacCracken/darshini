@@ -4,7 +4,7 @@ version = "${file:VERSION}"
 description = "darshini — eza-equivalent pretty file listing (colors, icons, git-status, tree view, mime-type recognition). Sanskrit दर्शिनी: she who shows. Sibling-not-competitor to kriya's minimal ls."
 license = "GPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "src/main.cyr"
@@ -16,13 +16,14 @@ stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls", "args", "fs"
 
 # darshana — TTY/ANSI/cursor primitives. Per CLAUDE.md's hard rule
 # (no raw ANSI inline), every escape darshini emits and every terminal
-# query it makes routes through darshana. Pinned at 1.6.0 (was 1.5.0).
-# darshana's API is frozen since 1.0.0 and only additive since. 1.6.0
-# adds `tty_isatty_is_per_fd()` (its ADR 0008), which darshini asked for:
-# on agnos it gates decoration and link targets (v1.8.1). The bump alone
-# changes no byte darshini emits on any target (A/B-verified). On AGNOS
-# `tty_isatty` answers about the fd on agnos >= 1.57.13 (darshana 1.5.0).
-# An AGNOS build needs cyrius >= 6.7.11; Linux builds need >= 6.7.2.
+# query it makes routes through darshana. Pinned at 1.8.1 (was 1.6.0).
+# darshana's API is frozen since 1.0.0 and only additive since. On AGNOS
+# `tty_isatty` answers about the fd on agnos >= 1.57.13 (darshana 1.5.0),
+# `tty_isatty_is_per_fd()` says whether it does (1.6.0, its ADR 0008:
+# it gates decoration and link targets), and `tty_winsize` answers a
+# terminal emulator's own window once the emulator sets its size (1.8.0,
+# agnos >= 1.57.17). An AGNOS build needs cyrius >= 6.7.22; Linux builds
+# need >= 6.7.2.
 #
 # Used: tty_sgr_buf / tty_sgr_reset_buf + TTY_FG_* (color), tty_winsize
 # (terminal width), tty_isatty (per-stream terminal test) and, since
@@ -30,7 +31,7 @@ stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls", "args", "fs"
 # tty_sanitize_buf / tty_has_ctl + TTY_SANITIZE_UTF8 (untrusted names).
 [deps.darshana]
 git = "https://github.com/MacCracken/darshana.git"
-tag = "1.6.0"
+tag = "1.8.1"
 modules = ["dist/darshana.cyr"]
 
 # Future: possibly [deps.chakshu] later for AI-augmented mime-

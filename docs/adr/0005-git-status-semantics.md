@@ -78,7 +78,18 @@ prove it differentially against git itself.**
    (relative to the file's directory) names the git dir, and
    `<gitdir>/commondir`, if present, the common dir of a linked
    worktree. The index comes from the git dir; config and
-   `info/exclude` from the common dir.
+   `info/exclude` from the common dir. The walk starts at the directory
+   listed, every symlink in its path resolved, so a listing reached
+   through a link has the status of the repository it is really in
+   (Linux since 1.4.1, AGNOS since 1.9.0). A symlink shown as itself — a
+   path argument, or the root line of `-T` — is the entry git tracks
+   under the link's own name, in the repository that holds the link
+   (1.9.0; before it, Linux judged a link to a directory as that
+   directory, so a tracked one could show `?`, `!`, a blank or no column).
+   A link in no repository has no status, wherever it points. A tree has
+   the column only when the directory it lists is in a repository, and its
+   root line goes with it: `-T --git link` shows no status for a tracked
+   link that leads out of every repository. `-d --git link` does.
 9. **A gitlink (submodule) entry** is `.` when the submodule's checked-out
    `HEAD` (read through its own `.git` file, refs and `packed-refs`)
    equals the commit recorded in the index, `M` when it differs, and `.`
@@ -119,8 +130,10 @@ cases runs in CI against the runner's git (`tests/git-parity.sh`).
   run.
 - **Neutral** — answers change for many entries; a minor release
   (1.5.0). Every change is toward git's answer. On AGNOS there is no
-  `STAT_UID` and no `getcwd`, so ownership is not checked and `--git`
-  still needs an absolute path there.
+  `STAT_UID`, so ownership is not checked there. A relative path works
+  there from 1.9.0, on agnos 1.57.18 and later. Before either there was
+  no working directory to start from: `--git` needed an absolute path, or
+  one naming the top of the worktree itself.
 
 ## Alternatives considered
 

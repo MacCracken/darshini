@@ -1,11 +1,11 @@
 # darshini on a real agnos kernel — v1.8.0.
 #
-# mirshi 1.11.3 answers lstat#102 with ENOSYS, so under it darshini's agnos
-# build falls back to stat#33 and behaves as v1.7.0 did; nothing in CI can
-# exercise the lstat path. This driver runs on agnos itself:
-# tests/agnos-live.sh seeds it as /bin/agnsh (init) on an ext2 root beside
-# /bin/darshini and a fixture, boots a real agnos kernel in QEMU, and reads
-# the result from the serial log, where the console's output goes.
+# CI's agnos runs are under mirshi, which emulates the calls. This driver
+# runs on agnos itself: tests/agnos-live.sh seeds it as /bin/agnsh (init) on
+# an ext2 root beside /bin/darshini and a fixture, boots a real agnos kernel
+# in QEMU, and reads the result from the serial log, where the console's
+# output goes. v1.9.0: it also gives darshini a working directory (`--git`
+# with a relative path) and a terminal emulator's window of a known width.
 #
 # Each case runs the real binary as a child (spawn_path#43 with a real
 # argv), its stdout and stderr redirected to files (exec_redirect#62), then
@@ -83,6 +83,46 @@ fn run_console(args): i64 {
     var pid = sys_spawn_argv(blob, n + 1, 0, 0, 0);
     if (pid < 0) { return 0 - 1; }
     return WEXITSTATUS(sys_waitpid_block(pid));
+}
+
+# Run `args` as the program in a terminal emulator's window `cols` cells
+# wide (0: a window whose emulator never set a size): its stdio is the far
+# end of a channel and this end reads what it prints. Sets _out / _code.
+fn run_window(args, cols): i64 {
+    _out_len = 0;
+    _code = 0 - 1;
+    var ends[16];
+    if (sys_chan_mint(&ends) != 0) { return 0 - 1; }
+    var mine = load64(&ends);
+    if (cols > 0) { sys_chan_winsz_set(mine, cols, 24, cols * 8, 384); }
+    if (sys_chan_endow_stdio(load64(&ends + 8)) < 0) { return 0 - 1; }
+    var n = strlen(args);
+    var blob = alloc(n + 1);
+    for (var i = 0; i < n; i = i + 1) {
+        var b = load8(args + i);
+        if (b == 32) { b = 0; }
+        store8(blob + i, b);
+    }
+    store8(blob + n, 0);
+    var pid = sys_spawn_argv(blob, n + 1, 0, 0, 0);
+    if (pid < 0) { return 0 - 1; }
+    var go = 1;
+    while (go == 1) {
+        var r = sys_read(mine, _out + _out_len, 64);     # 0: the program is gone
+        if (r <= 0) { go = 0; }
+        else { _out_len = _out_len + r; if (_out_len > CAP - 65) { go = 0; } }
+    }
+    _code = WEXITSTATUS(sys_waitpid_block(pid));
+    sys_chan_close(mine);
+    store8(_out + _out_len, 0);
+    return _code;
+}
+
+# 1 when the last run printed exactly `want`.
+fn printed(want): i64 {
+    if (streq(_out, want) == 1) { return 1; }
+    dump();
+    return 0;
 }
 
 # The start of the output line that ends with " <name>" (or is exactly
@@ -213,6 +253,69 @@ fn main(): i64 {
     assert_eq(count(_out, _out_len, "\n"), 9, "plain, to a file: one line per entry");
     assert_eq(count(_out, _out_len, "\x1b"), 0, "plain, to a file: no escape");
     assert_eq(count(_out, _out_len, "\xef"), 0, "plain, to a file: no icon glyph");
+
+    # `--git` from a working directory (getcwd#113). The kernel joins a
+    # relative path to it and cleans the text, so src/lk_d/.. is src, not
+    # the parent of what lk_d points to.
+    assert_eq(sys_chdir("/repo/src"), 0, "a working directory in the repository");
+    run("/bin/darshini --git");
+    assert_eq(printed(". lk_d\n. main.c\n? new.c\n"), 1, "--git: the working directory");
+    run("/bin/darshini --git ../lib");
+    assert_eq(printed(". l.c\n"), 1, "--git ../lib");
+    run("/bin/darshini --git ..");
+    assert_eq(printed("  .git\n. lib\n. src\n"), 1, "--git ..");
+    sys_chdir("/repo");
+    run("/bin/darshini --git src");
+    assert_eq(printed(". lk_d\n. main.c\n? new.c\n"), 1, "--git src");
+    run("/bin/darshini --git src/lk_d");
+    assert_eq(printed(". l.c\n"), 1, "--git through a link in the repository");
+    run("/bin/darshini --git src/lk_d/../main.c");
+    assert_eq(printed(". src/lk_d/../main.c\n"), 1, "--git: .. removes the link's name");
+    # A link shown as itself, however the path that names it ends.
+    run("/bin/darshini -d --git src/lk_d");
+    assert_eq(printed(". src/lk_d\n"), 1, "-d --git: a tracked link, by a relative path");
+    run("/bin/darshini -d --git src/lk_d/.");
+    assert_eq(printed(". src/lk_d/.\n"), 1, "-d --git: link/. is the link");
+    run("/bin/darshini -d --git src/lk_d/none/..");
+    assert_eq(printed(". src/lk_d/none/..\n"), 1, "-d --git: link/name/.. is the link");
+    run("/bin/darshini -T --level 1 --git src/lk_d/.");
+    assert(starts(_out, ". src/lk_d/.\n"), "-T --git: link/. as the root line");
+    # Links into another repository, by path and by working directory (which
+    # keeps the link's name): the status is the one of the directory listed.
+    run("/bin/darshini --git /other/to_src");
+    assert_eq(printed(". lk_d\n. main.c\n? new.c\n"), 1, "--git through a link into another repository");
+    run("/bin/darshini -d --git /other/to_src");
+    assert_eq(printed(". /other/to_src\n"), 1, "-d --git: the link itself is tracked where it is");
+    sys_chdir("/other/to_src");
+    run("/bin/darshini --git");
+    assert_eq(printed(". lk_d\n. main.c\n? new.c\n"), 1, "--git: a working directory reached through a link");
+    run("/bin/darshini -d --git .");
+    assert_eq(printed(". .\n"), 1, "-d --git .: there, . is that link");
+    sys_chdir("/fx");
+    run("/bin/darshini --git d");
+    assert_eq(printed("inner\n"), 1, "--git outside a repository: no column");
+    run("/bin/darshini -l --mime README.md/.");
+    assert(row_has("README.md/.", " text/markdown "), "--mime: README.md/. is README.md");
+    sys_chdir("/");
+
+    # A terminal emulator's window (agnos 1.57.17): the grid is laid out for
+    # its width. The nine names need 54 cells on one line, 34 on two, 17 on
+    # five.
+    run_window("/bin/darshini --no-color --no-icons /fx", 54);
+    assert_eq(printed("broken  d  f  loop_a  loop_b  README.md  to_d  to_f  x\n"), 1, "a window 54 wide: one line");
+    run_window("/bin/darshini --no-color --no-icons /fx", 53);
+    assert_eq(printed("broken  f       loop_b     to_d  x\nd       loop_a  README.md  to_f\n"), 1, "53 wide: two lines");
+    run_window("/bin/darshini --no-color --no-icons /fx", 17);
+    assert_eq(printed("broken  README.md\nd       to_d\nf       to_f\nloop_a  x\nloop_b\n"), 1,
+      "17 wide: five lines");
+    assert_eq(_code, 0, "in a window: exit 0");
+    run_window("/bin/darshini /fx", 40);
+    assert(count(_out, _out_len, "\x1b[34m") > 0, "a window is a terminal: decorated");
+    run_window("/bin/darshini -l --no-icons /fx", 40);
+    assert(count(_out, _out_len, "to_d\x1b[0m -> \x1b[34md") > 0, "a window: -l has link targets");
+    # A window with no size of its own has the console's.
+    run_window("/bin/darshini --no-color --no-icons /fx", 0);
+    assert_eq(printed("broken  d  f  loop_a  loop_b  README.md  to_d  to_f  x\n"), 1, "no size set: the console's width");
 
     # The console: a terminal on agnos >= 1.57.13, whose tty_isatty is per
     # fd there (darshana 1.6.0). The script checks each segment.

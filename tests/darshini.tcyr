@@ -53,6 +53,11 @@
 #   * _name_display_len, _display_widths, _columns_total_width_w,
 #     _pick_cols_w — the layout measures what is actually written
 #   * term_width <-> tty_isatty pipe-awareness contract
+#
+# v1.9.0 coverage:
+#   * _git_fold_dotdot, _git_follow_links — the paths `--git` finds a
+#     repository by, against hand-written answers and, on Linux, against
+#     the kernel's own (/proc/self/fd)
 
 include "src/walk.cyr"
 include "src/cli.cyr"
@@ -235,6 +240,63 @@ fn vec_of3(a, b, c): i64 {
     vec_push(v, b);
     vec_push(v, c);
     return v;
+}
+
+# v1.9.0: a scratch directory of links, made and removed on every target.
+# agnos's calls take explicit lengths.
+fn t_mkdir(p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_mkdir(p, strlen(p));
+    #else
+    return sys_mkdir(p, 448);
+    #endif
+}
+fn t_rmdir(p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_rmdir(p, strlen(p));
+    #else
+    return sys_rmdir(p);
+    #endif
+}
+fn t_unlink(p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_unlink(p, strlen(p));
+    #else
+    return sys_unlink(p);
+    #endif
+}
+fn t_symlink(target, p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_symlink(target, strlen(target), p, strlen(p));
+    #else
+    return sys_symlink(target, p);
+    #endif
+}
+
+# `<dir>/<name><i>`, for a chain of links.
+fn t_numbered(dir, name, i): i64 {
+    var nl = strlen(name);
+    var b = alloc(nl + 24);
+    memcpy(b, name, nl);
+    var dl = fmt_int_buf(i, b + nl);
+    store8(b + nl + dl, 0);
+    return _git_path(dir, b);
+}
+
+# 1 when `_git_follow_links(<base>/<rel>)` is `<base>/<want>` ("" for the
+# base itself) and, on Linux, what the kernel names the same directory.
+fn t_follows(base, rel, want): i64 {
+    var got = _git_follow_links(_git_path(base, rel));
+    if (got == 0) { return 0; }
+    var w = base;
+    if (strlen(want) > 0) { w = _git_path(base, want); }
+    if (streq(got, w) != 1) { return 0; }
+    #ifndef CYRIUS_TARGET_AGNOS
+    var k = _git_dir_physical(_git_path(base, rel));
+    if (k == 0) { return 0; }
+    if (streq(got, k) != 1) { return 0; }
+    #endif
+    return 1;
 }
 
 # Compare exactly N bytes of buf against the cstr `expected`.
@@ -751,7 +813,7 @@ fn main(): i64 {
     #endif
 
     test_group("tz.cyr stands alone (v1.8.2)");
-    # commandress pins src/tz.cyr as a source dep, so the file carries its
+    # src/tz.cyr can be pinned alone as a source dep, so the file carries its
     # own copies of what it used to borrow from git.cyr and walk.cyr.
     var tzb = alloc(8);
     store8(tzb, 0xFF);
@@ -775,7 +837,7 @@ fn main(): i64 {
 
     #ifndef CYRIUS_TARGET_AGNOS
     test_group("a zone file read cannot hang (v1.8.2)");
-    # TZ can name anything, and commandress reads it on every redraw. The
+    # TZ can name anything, and a prompt may read it on every redraw. The
     # stat refuses a FIFO or a device by its size of 0, so the fd checks
     # below are pinned on their own: they are what stands when one is
     # swapped in after the stat, which no fixed test can arrange.
@@ -1075,9 +1137,9 @@ fn main(): i64 {
     # tty_isatty is the same TIOCGWINSZ probe, so they must agree — on a
     # pipe (the usual `cyrius test` case) both say "not a terminal".
     # v1.8.1: on agnos too, but only where darshana's terminal test is
-    # about fd 1 itself (tty_isatty_is_per_fd: agnos >= 1.57.13). Under
-    # mirshi the probe is 0, so term_width() must be 0 even if the console
-    # answer says "terminal". On Linux the probe is always 1.
+    # about fd 1 itself (tty_isatty_is_per_fd: agnos >= 1.57.13, mirshi >=
+    # 1.12.1). Where the probe is 0, term_width() must be 0 even if the
+    # console answer says "terminal". On Linux the probe is always 1.
     var tw_is_tty = 0;
     if (term_width() > 0) { tw_is_tty = 1; }
     var tw_want = tty_isatty(STDOUT_FD);
@@ -1089,9 +1151,10 @@ fn main(): i64 {
 
     test_group("d_lstat");
     # v1.8.0: Linux always lstats. agnos decides once, on the first path
-    # either call can read: lstat#102 (a real kernel >= 1.56.53, 1) or the
-    # stat#33 fallback (mirshi 1.11.3, which has no #102: -1). The live
-    # boot (tests/agnos-live.sh) checks which; here, only that one is made.
+    # either call can read: lstat#102 (agnos >= 1.56.53, mirshi >= 1.13.0:
+    # 1) or the stat#33 fallback (without #102: -1). CI runs the suite both
+    # ways, so here only that one is made; tests/parity.sh and the live boot
+    # (tests/agnos-live.sh) check what a listing shows with #102.
     var lst_buf = alloc(144);
     assert_eq(lstat_path("README.md", lst_buf) >= 0, 1, "lstat of a file in the checkout");
     #ifdef CYRIUS_TARGET_AGNOS
@@ -1716,6 +1779,164 @@ fn main(): i64 {
     # it lexically would bind /a/link/.. to the wrong repo.
     assert_eq(buf_eq_cstr(_git_normalize_abs("/r/src/.."), 9, "/r/src/.."), 1, ".. left for the kernel");
 
+    test_group("_git_fold_dotdot (v1.9.0)");
+    # How agnos reads a relative path: joined to the working directory, then
+    # cleaned as text (kernel path_clean_join, since 1.57.18).
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/r/src/..", 9))), "/r"), 1, "/r/src/.. -> /r");
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/r/src/../lib", 13))), "/r/lib"), 1, "../lib");
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/a/b/../../c/d", 14))), "/c/d"), 1, "two levels up");
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/a/..", 5))), "/"), 1, "/a/.. is the root");
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/../../a", 8))), "/a"), 1, "the root has no parent");
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/", 1))), "/"), 1, "root stays root");
+    assert_eq(streq(_git_fold_dotdot(str_data(str_from_buf("/a/..b/c../...", 14))), "/a/..b/c../..."), 1,
+      "names that only contain dots are names");
+
+    test_group("_git_make_absolute (v1.9.0)");
+    # agnos has a working directory from 1.57.18. Before it, and under a
+    # mirshi before 1.14.0, sys_getcwd declines and a relative path stays as
+    # it is, so no repository is found from it. CI runs the suite both ways.
+    var gcwd = alloc(4096);
+    var ghave = 0;
+    if (sys_getcwd(gcwd, 4096) > 0) { ghave = 1; }
+    if (ghave == 1) {
+        assert_eq(streq(_git_make_absolute("./src//x"), _git_normalize_abs(_git_path(gcwd, "src/x"))), 1,
+          "a relative path starts at the working directory");
+    } else {
+        assert_eq(streq(_git_make_absolute("./src//x"), "./src//x"), 1, "no working directory: unchanged");
+    }
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (ghave == 1) {
+        var gsrc = _git_normalize_abs(_git_path(gcwd, "src"));
+        assert_eq(streq(_git_physical("src"), gsrc), 1, "agnos: src is found");
+        # The kernel cleans the path first, so its last component is the
+        # cleaned one's.
+        assert_eq(streq(_git_physical_name("src/."), gsrc), 1, "agnos: src/. is named src");
+        assert_eq(streq(_git_physical_name("docs/adr/.."), _git_normalize_abs(_git_path(gcwd, "docs"))), 1,
+          "agnos: docs/adr/.. is named docs");
+        var gav = vec_new();
+        vec_push(gav, str_from("README.md/."));
+        var gad = compute_decor_args(gav, 0, 1, 0, 1, 0, 0);
+        assert_eq(streq(vec_get(load64(gad + 8), 0), icon_for_entry(str_from("README.md"), 0x81A4)), 1,
+          "agnos: README.md/. has README.md's icon");
+        assert_eq(streq(vec_get(load64(gad + 24), 0), "text/markdown"), 1, "agnos: and its mime type");
+    } else {
+        assert_eq(streq(_git_physical("src"), "src"), 1, "agnos, no working directory: no anchor is invented");
+        assert_eq(git_open_link("README.md"), 0, "agnos, no working directory: no repository for a bare name");
+        assert_eq(streq(_git_physical_name("src/."), "src/."), 1, "agnos, no working directory: nothing to clean");
+    }
+    #else
+    assert_eq(ghave, 1, "Linux always has a working directory");
+    #endif
+
+    test_group("_git_follow_links (v1.9.0)");
+    var lroot = "";
+    if (ghave == 1) { if (strlen(gcwd) > 1) { lroot = gcwd; } }
+    var lb = 0;
+    var lmade = 0 - 1;
+    # A run that died leaves its directory, and mirshi gives every run the
+    # same pid: take the next free number.
+    for (var lt = 0; lt < 100 && lmade != 0; lt = lt + 1) {
+        lb = t_numbered(_git_path(lroot, "build"), "links-", sys_getpid() + lt);
+        lmade = t_mkdir(lb);
+        if (lmade != 0) {
+            # agnos with no working directory and the whole host in view: the
+            # checkout cannot be named.
+            lb = t_numbered("/tmp", "darshini-links-", sys_getpid() + lt);
+            lmade = t_mkdir(lb);
+        }
+    }
+    assert_eq(lmade, 0, "scratch directory");
+    t_mkdir(_git_path(lb, "d"));
+    t_mkdir(_git_path(lb, "d/e"));
+    # mirshi refuses symlink#63 under --root, so on agnos the cases that need
+    # a link run only where one can be made: CI runs the suite once more
+    # without --root for them.
+    var llinks = 0;
+    if (t_symlink("d", _git_path(lb, "rel")) == 0) { llinks = 1; }
+    #ifndef CYRIUS_TARGET_AGNOS
+    assert_eq(llinks, 1, "Linux makes the links");
+    #endif
+    assert_eq(t_follows(lb, "d/e", "d/e"), 1, "no link: the path itself");
+    assert_eq(t_follows(lb, "d/./e/../e//", "d/e"), 1, "no link: ., .. and //");
+    assert_eq(streq(_git_follow_links(_git_path(lb, "gone/x")), _git_path(lb, "gone/x")), 1,
+      "a component that isn't there stays as written");
+    assert_eq(streq(_git_follow_links("/"), "/"), 1, "the root");
+    assert_eq(streq(_git_follow_links("/.."), "/"), 1, "the root has no parent");
+    # 4095 bytes is the longest path there is.
+    var lp4 = alloc(4100);
+    for (var li = 0; li < 4097; li = li + 1) {
+        if (li % 200 == 0) { store8(lp4 + li, 47); } else { store8(lp4 + li, 122); }
+    }
+    store8(lp4 + 4096, 0);
+    assert_eq(_git_follow_links(lp4), 0, "4096 bytes: too long");
+    store8(lp4 + 4095, 0);
+    var lp4r = _git_follow_links(lp4);
+    assert_neq(lp4r, 0, "4095 bytes: not too long");
+    assert_eq(strlen(lp4r), 4095, "and whole");
+
+    var ltxt = alloc(64);
+    assert_eq(d_readlink(_git_path(lb, "d"), ltxt, 64) < 0, 1, "d_readlink: a directory is not a link");
+    if (llinks == 1) {
+        t_symlink("rel/e", _git_path(lb, "chain"));
+        t_symlink(_git_path(lb, "rel"), _git_path(lb, "abs"));
+        t_symlink("d/../d/./e/", _git_path(lb, "dots"));
+        t_symlink("..", _git_path(lb, "d/up"));
+        t_symlink("loop2", _git_path(lb, "loop1"));
+        t_symlink("loop1", _git_path(lb, "loop2"));
+        assert_eq(t_follows(lb, "rel", "d"), 1, "a relative link");
+        assert_eq(t_follows(lb, "rel/e", "d/e"), 1, "a link in the middle");
+        assert_eq(t_follows(lb, "chain", "d/e"), 1, "a link through a link");
+        assert_eq(t_follows(lb, "abs/e", "d/e"), 1, "an absolute link");
+        assert_eq(t_follows(lb, "dots", "d/e"), 1, "a target with ., .. and a trailing /");
+        assert_eq(t_follows(lb, "chain/..", "d"), 1, ".. after a link leaves the real directory");
+        assert_eq(t_follows(lb, "d/up", ""), 1, "a link to ..");
+        assert_eq(t_follows(lb, "d/up/d/up//./rel/e/", "d/e"), 1, "several, with // and .");
+        assert_eq(_git_follow_links(_git_path(lb, "loop1")), 0, "a loop has no real path");
+        # c1 -> d, c2 -> c1 ... c41 -> c40: Linux follows 40 links and refuses 41.
+        t_symlink("d", _git_path(lb, "c1"));
+        for (var ci = 2; ci <= 41; ci = ci + 1) {
+            t_symlink(str_data(d_basename(t_numbered(lb, "c", ci - 1))), t_numbered(lb, "c", ci));
+        }
+        assert_eq(t_follows(lb, "c40", "d"), 1, "40 links are followed");
+        assert_eq(_git_follow_links(_git_path(lb, "c41")), 0, "41 are too many");
+        #ifndef CYRIUS_TARGET_AGNOS
+        assert_eq(_git_dir_physical(_git_path(lb, "c41")), 0, "the kernel's own bound");
+        #endif
+        # A path shown as itself keeps its last component: a link is a name.
+        assert_eq(streq(_git_physical_name(_git_path(lb, "rel/e/")), _git_path(lb, "d/e")), 1,
+          "the parent resolves, the name stays");
+        assert_eq(streq(_git_physical_name(_git_path(lb, "d/up")), _git_path(lb, "d/up")), 1, "a link is not followed");
+        assert_eq(streq(_git_physical(_git_path(lb, "d/up")), lb), 1, "as a directory to list, it is");
+
+        # The magic probe reads the entry, never what a link points to.
+        var lmain = _git_path(lb, "main");
+        var lscript = _git_path(lb, "script");
+        var lsfd = file_open(lscript, O_WRONLY | O_CREAT | O_TRUNC, 420);
+        assert_eq(sys_write(lsfd, "#!/bin/sh\n", 10), 10, "a script");
+        sys_close(lsfd);
+        t_symlink("script", lmain);
+        assert_neq(_mime_probe_magic(lscript), 0, "the magic probe reads a file");
+        assert_eq(streq(_git_physical(lmain), lmain), 1, "a link to a file is a name too");
+        assert_eq(_mime_probe_magic(lmain), 0, "the magic probe does not follow a symlink");
+
+        assert_eq(d_readlink(_git_path(lb, "chain"), ltxt, 64), 5, "d_readlink: the text's length");
+        assert_eq(memeq(ltxt, "rel/e", 5), 1, "d_readlink: the text");
+
+        for (var cj = 1; cj <= 41; cj = cj + 1) { t_unlink(t_numbered(lb, "c", cj)); }
+        t_unlink(lmain);
+        t_unlink(lscript);
+        t_unlink(_git_path(lb, "loop1"));
+        t_unlink(_git_path(lb, "loop2"));
+        t_unlink(_git_path(lb, "d/up"));
+        t_unlink(_git_path(lb, "dots"));
+        t_unlink(_git_path(lb, "abs"));
+        t_unlink(_git_path(lb, "chain"));
+        t_unlink(_git_path(lb, "rel"));
+    }
+    t_rmdir(_git_path(lb, "d/e"));
+    t_rmdir(_git_path(lb, "d"));
+    assert_eq(t_rmdir(lb), 0, "scratch directory removed: nothing left in it");
+
     test_group("_ig_parse (line endings, BOM)");
     # v1.3.2 fixed CRLF; v1.5.0's parser is git's: one '\r' before each
     # '\n' is dropped, the last line too, and a UTF-8 BOM is skipped.
@@ -1969,7 +2190,7 @@ fn main(): i64 {
       "unknown ext + magic-open-fails -> octet-stream");
     # v1.4.1: in mime/default.cyml since M8, missing from the baked table.
     assert_eq(streq(mime_for_entry("/nonexistent", make_str("sheet.xlsx"), reg_mode),
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), 1, "xlsx ext lookup");
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), 1, "xlsx ext lookup");
     # A real magic hit through the hardened probe (non-blocking, fstat-checked):
     # the build output is an ELF with no extension and (in the test) no exec bit.
     assert_eq(_mime_probe_magic("build/darshini") != 0, 1, "probe reads a real file");

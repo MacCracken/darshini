@@ -188,15 +188,18 @@ fn d_stat(cpath, buf): i64 {
 # no writer. Measured: `--mime` over a directory where another process
 # swaps a file and a FIFO in turn hung 3 times in 88 runs. On Linux these
 # open non-blocking and close-on-exec; the caller then checks with fstat
-# that it got what the stat promised (`d_fd_regular_size`). agnos has no
-# such flags and a stub fstat, so there the calls are as before.
+# that it got what the stat promised (`d_fd_regular_size`). agnos's open
+# has no non-blocking or close-on-exec flag and its fstat is a stub, so
+# there the opens are plain.
 #
 # d_open_probe: a file's content (mime magic, a `.git` file). Also
 # O_NOFOLLOW — the entry was lstat'd as a regular file, so a symlink in
-# its place is the race, not the entry.
+# its place is the race, not the entry. agnos has that flag since 1.56.53,
+# the release that brought lstat#102, and an older kernel ignores it
+# (v1.9.0; through v1.8.3 the agnos open followed).
 fn d_open_probe(cpath): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
-    return sys_open(cpath, strlen(cpath), O_RDONLY);
+    return sys_open(cpath, strlen(cpath), O_RDONLY | AO_NOFOLLOW);
     #else
     return sys_open(cpath, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
     #endif
@@ -256,14 +259,14 @@ fn d_fd_regular_size(fd, out_size): i64 {
 # link glyph — not as its target, and a broken link has a row of its own
 # instead of `?`. Through v1.7.0 this was stat#33, which follows.
 #
-# Older kernels, and mirshi 1.11.3 (no #102: `ENOSYS agnos#102`), keep
-# stat#33. Which one is decided once, on the first path that can decide
+# Older kernels, and mirshi before 1.13.0 (no #102: `ENOSYS agnos#102`),
+# keep stat#33. Which one is decided once, on the first path that can decide
 # it — not by probing a fixed path such as "/", which need not be on a
 # backend either call serves: #33 and #102 succeed on exactly the same
 # backends (ext2, ZFS, the /fonts intercept; agnos kernel/core/syscall.cyr),
 # so where lstat fails and stat succeeds, the kernel has no #102. lstat
 # succeeding decides yes. Both failing (a missing or unreachable entry)
-# decides nothing, and the next path asks again. So under mirshi the
+# decides nothing, and the next path asks again. So without #102 the
 # probe costs one extra call, until the first entry stat can read.
 var _agnos_lstat = 0;            # 0 not known yet, 1 lstat#102, -1 stat#33 only
 
@@ -290,6 +293,18 @@ fn d_lstat(cpath, buf): i64 {
     return rs;
     #else
     return sys_lstat(cpath, buf);
+    #endif
+}
+
+# The text of the symlink `cpath` into `buf` (at most `size` bytes, no NUL):
+# its length, or a negative when `cpath` is not a link. Nothing is followed.
+# An answer of `size` may be a cut one. agnos: readlink#70, which takes the
+# path's length too.
+fn d_readlink(cpath, buf, size): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_readlink(cpath, strlen(cpath), buf, size);
+    #else
+    return sys_readlink(cpath, buf, size);
     #endif
 }
 

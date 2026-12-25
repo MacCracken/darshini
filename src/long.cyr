@@ -72,14 +72,10 @@ fn link_targets_on(): i64 { return _link_targets; }
 fn emit_link_target(path_cstr, want_color): i64 {
     if (_link_targets == 0) { return 0; }
     if (_link_buf == 0) { _link_buf = alloc(LINK_BUF_SIZE); }
-    # agnos (v1.8.1): readlink#70 takes the path's length too. Symlink rows
-    # reach here there since v1.8.0 (lstat#102); main() turns the switch on
-    # only where darshana's terminal test is per fd (tty_isatty_is_per_fd).
-    #ifdef CYRIUS_TARGET_AGNOS
-    var n = sys_readlink(path_cstr, strlen(path_cstr), _link_buf, LINK_BUF_SIZE);
-    #else
-    var n = sys_readlink(path_cstr, _link_buf, LINK_BUF_SIZE);
-    #endif
+    # agnos (v1.8.1): symlink rows reach here since v1.8.0 (lstat#102); main()
+    # turns the switch on only where darshana's terminal test is per fd
+    # (tty_isatty_is_per_fd).
+    var n = d_readlink(path_cstr, _link_buf, LINK_BUF_SIZE);
     if (n <= 0) { return 0; }
     var col = 0;
     if (want_color == 1) {

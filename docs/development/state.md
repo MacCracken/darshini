@@ -7,25 +7,31 @@
 
 ## Version
 
-**1.8.3** — 2026-11-06: **`src/tz.cyr` repairs** found when commandress
+**1.9.0** — 2026-12-24: **AGNOS catches up with Linux.** `--git` takes a
+relative path there and follows links to the repository they are really in,
+and a grid in a terminal emulator's window has that window's width (darshana
+1.6.0 → 1.8.1). On Linux, `--git` on a link to a directory, shown as itself
+(`-d`, the root line of `-T`), reads the link's own status, not the
+directory's. Cyrius 6.7.18 → 6.7.24.
+
+Prior: **1.8.3** — 2026-11-06: **`src/tz.cyr` repairs** found when commandress
 pinned it: a zone with `isdst` above 1 could end the process, `TZ=:EST5` read
 as UTC, and offsets past 24 hours disagreed with `date`. No output change on
 any real zone (A/B 0 / 1,808 against 1.8.2).
 
-**1.8.2** — 2026-11-06: **`src/tz.cyr` stands alone**, so commandress
-can pin that one file as a source dep. No output change on any target
+Prior: **1.8.2** — 2026-11-06: **`src/tz.cyr` stands alone**, so commandress
+could pin that one file as a source dep. No output change on any target
 (A/B 0 / 2,973 on x86_64, 0 / 2,955 on aarch64, 0 / 2,105 on agnos under
-mirshi). Toolchain unchanged (cyrius 6.7.18, darshana 1.6.0).
+mirshi).
 
 Prior: **1.8.1** — 2026-10-28: darshana 1.5.0 → 1.6.0, and **AGNOS
 decoration**. Where darshana's new `tty_isatty_is_per_fd()` is 1 (agnos
 ≥ 1.57.13) and stdout is a terminal, agnos gets what a Linux terminal
 gets: color, icons, the grid (at the console's width) and `-l` link
-targets. Redirected output, older kernels and mirshi are unchanged, and
-so is Linux (A/B 0 / 276 on x86_64, aarch64 and agnos under mirshi).
+targets. Redirected output and older kernels were unchanged, and so was
+Linux (A/B 0 / 276 on x86_64, aarch64 and agnos under mirshi).
 Checked on a real agnos 1.57.14 boot (`tests/agnos-live.sh`, 30 / 30 plus
 three decorated console listings, the 1.8.0 build undecorated there).
-Toolchain unchanged (cyrius 6.7.18).
 
 Prior: **1.8.0** — platforms: aarch64 Linux declared (release asset,
 Pi-verified), agnos lists symlinks as themselves (lstat#102, probed).
@@ -43,9 +49,9 @@ see the CHANGELOG.
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`)
-- `lib/` is generated: `rm -rf lib/ && cyrius deps` (33 files at
-  6.7.18 — the declared `[deps].stdlib` footprint, closed).
+- **Cyrius pin**: `6.7.24` (in `cyrius.cyml [package].cyrius`)
+- `lib/` is generated: `rm -rf lib/ && cyrius deps` (35 files at
+  6.7.24 — the declared `[deps].stdlib` footprint, closed).
 - Moving a dep tag: `cyrius deps` keeps the old commit row in
   `cyrius.lock` (fail-closed); delete `cyrius.lock` and run `cyrius
   deps` again to re-pin, then `cyrius deps --locked` to check.
@@ -64,7 +70,7 @@ to stdout, exit. Pipe-aware (plain output on non-TTY).
   `_long_flag_code`); split out at v1.4.1 so the suite can include them
 - `src/walk.cyr` — the buffered checked writer (`d_write` / `d_flush` /
   `_d_write_raw`), the stat / open wrappers (`d_stat`, `d_lstat`,
-  `d_open_probe` / `_data` / `_dir`, `d_fd_regular_size`),
+  `d_open_probe` / `_data` / `_dir`, `d_readlink`, `d_fd_regular_size`),
   `classify_path`, `check_dir_readable`, `list_dir_checked` (stdlib
   `dir_list_checked`, all targets), `d_basename`, `ModeBit` enum
 - `src/render.cyr` — `_str_cmp_ci` / `str_lt_ci` (case-insensitive,
@@ -75,13 +81,13 @@ to stdout, exit. Pipe-aware (plain output on non-TTY).
   UTF-8 (v1.6.0; the table is generated)
 - `src/tz.cyr` — civil-date arithmetic and `--local-time`: TZif reader,
   POSIX TZ rules, glibc's posixrules fallback (v1.6.0). Stdlib-only
-  since v1.8.2, with its own `_tz_` file helpers: commandress pins this
-  one file, and `tz_init` / `tz_offset` are a contract
+  since v1.8.2, with its own `_tz_` file helpers, so that it can be
+  pinned alone; `tz_init` / `tz_offset` are a contract
 - `src/long.cyr` — `-l` (two-pass: collect, then emit aligned), for a
   directory's entries and path arguments alike; `emit_link_target`
   (` -> target` on a terminal, v1.7.0)
-- `src/columns.cyr` — `term_width` (darshana `tty_winsize`; 0 on agnos
-  by decision), `pick_cols`, `render_columns`
+- `src/columns.cyr` — `term_width` (darshana `tty_winsize`; on agnos 0
+  unless `tty_isatty` is per fd), `pick_cols`, `render_columns`
 - `src/color.cyr` — `color_for_mode`, `compute_decor` (one lstat pass
   for every decoration) and `compute_decor_args` (the same for path
   arguments), `emit_decorated`, the untrusted-text writers
@@ -98,8 +104,9 @@ to stdout, exit. Pipe-aware (plain output on non-TTY).
   parsing / list matching; pure (v1.5.0)
 - `src/gitcfg.cyr` — minimal git-config reader for the three keys
   `--git` needs (v1.5.0)
-- `src/git.cyr` — repo discovery (physical path, `gitdir:` files,
-  `commondir`), ownership (`safe.directory`), config, index v2/v3/v4
+- `src/git.cyr` — repo discovery (physical path on every target,
+  `gitdir:` files, `commondir`), a link's own repository
+  (`git_open_link`), ownership (`safe.directory`), config, index v2/v3/v4
   (SHA-1 / SHA-256) parser with gitlink capture, ignore precedence and
   excluded-directory inheritance (memoized per directory), submodule
   `HEAD` status, status classifier, per-repo parse cache, prefix set
@@ -122,18 +129,22 @@ to stdout, exit. Pipe-aware (plain output on non-TTY).
 | Symlink targets on a terminal; `NO_COLOR`; unstat-able entries reported (exit 1); folder glyph for every directory; icon / mime tables generated from CYML | v1.7.0 |
 | aarch64 Linux declared (release asset); agnos lists symlinks as themselves (lstat#102) | v1.8.0 |
 | AGNOS decoration (color, icons, grid, link targets) where `tty_isatty` is per fd | v1.8.1 |
+| AGNOS: `--git` on a relative path and through links; the grid at an emulator window's own width | v1.9.0 |
 
 Supported targets: **Linux x86_64, Linux aarch64** (declared v1.8.0),
 **AGNOS**. aarch64 output is byte-identical to x86_64's: CI checks a
-21-mode matrix under qemu on every push (since v1.4.2), the release
+27-mode matrix under qemu on every push (since v1.4.2), the release
 job checks the shipped binaries the same way, and the release steps
-below run it on real hardware.
+below run it on real hardware. The agnos build is held to the same
+matrix under mirshi (v1.9.0).
 
 ## Tests
 
-- `tests/darshini.tcyr` — **598** assertions (582 at v1.8.2: `tz.cyr`'s own
-  helpers and everything its read refuses; 543 at v1.8.1, 542 at v1.8.0,
-  540 at v1.7.0, 527 at v1.6.0, 463 at v1.5.0, 301 at v1.4.0). v1.8.1:
+- `tests/darshini.tcyr` — **640** assertions (598 at v1.8.3; 582 at v1.8.2:
+  `tz.cyr`'s own helpers and everything its read refuses; 543 at v1.8.1, 542 at
+  v1.8.0, 540 at v1.7.0, 527 at v1.6.0, 463 at v1.5.0, 301 at v1.4.0). v1.9.0:
+  `..` removed as text, absolute paths, and links followed component by
+  component, held against `/proc/self/fd`. v1.8.1:
   the decoration contract holds on agnos too. v1.8.0: the `d_lstat`
   probe decides. v1.7.0: the directory-only folder rule,
   the generated tables. v1.6.0: terminal cells (CJK, combining, emoji,
@@ -148,9 +159,10 @@ below run it on real hardware.
   extended flags, v4 prefix compression, long names, SHA-256, misframing),
   `_git_oid_len`, every `--git` status outcome including the u32 compare
   and `git_status_for_root`, the hardened magic probe. Cross-targets,
-  both run by CI since v1.4.2: aarch64 under `qemu-aarch64` 582 / 582;
-  agnos under mirshi 531 / 531 (no ownership or TZif tests there; its
-  errno assertions expect agnos's flat `-1`).
+  both run by CI since v1.4.2: aarch64 under `qemu-aarch64` 640 / 640;
+  agnos under mirshi 564 / 564, and 584 / 584 in a run without `--root`,
+  where mirshi lets the suite make links (no ownership or TZif tests on
+  agnos; its errno assertions expect agnos's flat `-1`).
 - `tests/darshini.fcyr` — 8 fuzz targets with named invariants
   (v1.5.0 added wildmatch vs an independent reference matcher, v1.6.0
   the civil-date round trip):
@@ -168,10 +180,13 @@ below run it on real hardware.
   without DCE, and compares it with GNU `date`; the agnos run needs
   `MIRSHI=<path>`, which CI's agnos step exports),
   `tests/git-parity.sh` (v1.5.0: `--git` vs real git — ignore sets,
-  `.git`, submodules, worktrees, ownership with sudo or as root; run it
+  `.git`, submodules, worktrees, links and worktree tops shown as
+  themselves (v1.9.0; the agnos build too when
+  `MIRSHI` is set), ownership with sudo or as root; run it
   locally with the ownership part via
   `unshare --map-root-user --map-auto sh tests/git-parity.sh`),
-  `tests/parity.sh` (two builds, 21 modes, pipe + PTY),
+  `tests/parity.sh` (two builds, 27 modes, pipe + PTY; `--agnos` for the
+  agnos build under mirshi),
   `tests/gen-tables.sh` (v1.7.0: writes `src/icons_table.cyr` /
   `src/mime_table.cyr` from the CYML; CI regenerates and diffs),
   `tests/examples.sh` (regenerates the golden `docs/examples/README.md`)
@@ -180,18 +195,21 @@ below run it on real hardware.
   build on a **real agnos kernel** in QEMU (KVM when `/dev/kvm` is
   writable): the driver runs as init, spawns `/bin/darshini` with a real
   argv and its output redirected to files (which must stay plain), and
-  asserts 30 checks; three console listings are checked from the serial
-  log — decorated, with link targets, a grid (v1.8.1). `LIVE_REF_BIN`, a
-  pre-1.8.1 agnos build, adds a console listing that must stay plain.
-  Needs `../agnos/build/agnos` (>= 1.56.53), `../gnoboot/build/BOOTX64.EFI`,
-  OVMF, qemu, parted / sgdisk / mtools / mkfs.ext2. Not CI: a release
+  asserts 54 checks, 24 of them new at v1.9.0: `--git` from a working
+  directory and through links, paths that end in `/.` or `/..`, and emulator
+  windows of four widths and one with no size. Three console listings are
+  checked from the serial log — decorated, with link targets, a grid
+  (v1.8.1). `LIVE_REF_BIN`, a pre-1.8.1 agnos build, adds a console listing
+  that must stay plain.
+  Needs `../agnos/build/agnos` (>= 1.57.18), `../gnoboot/build/BOOTX64.EFI`,
+  OVMF, qemu, git, parted / mtools / mkfs.ext2. Not CI: a release
   step (below).
 - CI (`.github/workflows/ci.yml`, every job on `ubuntu-26.04`, actions
   pinned by commit SHA since v1.6.1) — build, golden examples, strict
   lint, tests, fuzz, agnos (mirshi) + aarch64 (qemu) suite / fuzz runs
   and aarch64 output parity, git parity, tz parity, tz standalone, 29
-  smoke gates, DCE
-  parity, security scan, generated tables, docs / version consistency.
+  smoke gates, DCE parity, security scan, generated tables, docs /
+  version consistency.
   `release.yml` also checks the shipped aarch64 binary against the
   shipped x86_64 one (v1.8.0).
 
@@ -216,41 +234,44 @@ Each needs hardware or builds a runner lacks; run them before tagging.
 - **agnos on a real kernel**: `sh tests/agnos-live.sh`, with
   `LIVE_REF_BIN=<a pre-1.8.1 agnos build>` for the undecorated contrast
   (a 1.8.1 or later build decorates, and fails that check). v1.8.2:
-  30 / 30 and the console segments on agnos 1.57.17.
+  30 / 30 and the console segments on agnos 1.57.17. v1.9.0: 54 / 54 and
+  the console segments on agnos 1.58.2.
 
 ## Dependencies
 
 - stdlib — string, fmt, alloc, io, vec, str, syscalls, args, fs,
   chrono, hashmap, assert, bench (`cyrius.cyml [deps].stdlib`).
-- `[deps.darshana]` (git, tag **1.6.0**; needs cyrius ≥ 6.7.2 on
-  Linux, ≥ 6.7.11 for an AGNOS build) — used:
+- `[deps.darshana]` (git, tag **1.8.1**; needs cyrius ≥ 6.7.2 on
+  Linux, ≥ 6.7.22 for an AGNOS build) — used:
   `tty_sgr_buf` / `tty_sgr_reset_buf` + `TTY_FG_*`, `tty_winsize`,
   `tty_isatty`, `tty_isatty_is_per_fd` (v1.8.1), `tty_sanitize_buf` / `tty_has_ctl` +
   `TTY_SANITIZE_UTF8`. API frozen since 1.0.0 (additive only).
 - CI test harness: [mirshi](https://github.com/MacCracken/mirshi)
-  `1.11.3` (`MIRSHI_VERSION` in `ci.yml`; latest release). It has no
-  `console_mode#110` / `fd_kind#111`, so darshana 1.5.0 takes its
-  old-kernel path there and mirshi prints one `ENOSYS agnos#110` line
-  to stderr per process.
+  `1.14.0` (`MIRSHI_VERSION` in `ci.yml`), under which the agnos build
+  prints what the x86_64 one does, and `1.11.3` (`MIRSHI_OLD_VERSION`,
+  kept on purpose), which has no `lstat#102`, `console_mode#110`,
+  `fd_kind#111` or `getcwd#113` and so runs the older-kernel paths. It
+  prints one `ENOSYS agnos#…` line on stderr per missing call.
 
 ## Consumers
 
 The binary is end-user-facing: its consumers are user shell sessions
 and the maintainer's `ls` alias.
 
-- **commandress** (from 1.5.1) pins one file, `src/tz.cyr`, as
-  `[deps.darshini]`, tag-pinned, for its `time` segment. Its contract
-  is `tz_init()` and `tz_offset(t)`. `cyrius deps` also walks darshini's
-  own manifest, so that dep brings `[deps.darshana]` along: vendored and
-  prepended to the consumer's compile, though `tz.cyr` calls none of it
-  and DCE drops it. `modules = []` in the consumer's manifest did not
-  stop it (cyrius 6.7.18).
+- **No program pins darshini today.** commandress pinned one file,
+  `src/tz.cyr`, from 1.5.1 to 1.7.1, and takes its zone from the stdlib's
+  `chrono_tz` (cyrius 6.7.23) since 1.7.2. The file can still be pinned
+  that way, and its contract is `tz_init()` and `tz_offset(t)`. `cyrius
+  deps` also walks darshini's own manifest, so such a dep brings
+  `[deps.darshana]` along: vendored and prepended to the consumer's
+  compile, though `tz.cyr` calls none of it and DCE drops it.
+  `modules = []` in the consumer's manifest did not stop it (cyrius
+  6.7.18).
 
 ## Next
 
-See [`roadmap.md`](roadmap.md): nothing scheduled past 1.8.2 in 1.x.
-Waiting on upstream: macOS / BSD (darshana arms), agnos lstat and
-decoration in CI (mirshi #102 / #110 / #111). Then 2.0.
+See [`roadmap.md`](roadmap.md): nothing scheduled past 1.9.0 in 1.x.
+Waiting on upstream: macOS / BSD (darshana arms). Then 2.0.
 
 ## Known gotchas
 
@@ -283,26 +304,37 @@ decoration in CI (mirshi #102 / #110 / #111). Then 2.0.
   `_tz_` / `_TZ_`, and `walk.cyr`'s wrappers and `S_IF*` are off limits.
   darshini's own build cannot catch a slip, since it compiles every
   file together; `tests/tz-standalone.sh` does. Reading a zone must
-  stay bounded and non-blocking: commandress does it on every redraw.
+  stay bounded and non-blocking: a prompt may do it on every redraw.
 - **Grid widths are cells, from a generated table**: regenerate
   `src/width_table.cyr` with `tests/gen-width-table.py` (deliberately,
   not in CI — a runner's Python may carry another Unicode version).
 - **AGNOS terminal detection depends on the kernel**: `tty_isatty` is
   per fd on agnos ≥ 1.57.13 (darshana 1.5.0, `fd_kind#111`) and "is the
-  console up" on older kernels and under mirshi. Decoration and link
-  targets (v1.8.1) need darshana's `tty_isatty_is_per_fd()` to be 1 as
-  well, so they are off on the fallback; sanitization keys on
-  `tty_isatty` alone, so on the fallback a redirected listing is
-  sanitized. Opposite defaults, each failing safe. The agnos grid width
-  is the console's (`tty_winsize`), even in a terminal emulator's
-  window. agnos also has no `getcwd` (`--git` needs an absolute path)
-  and a stub `fstat`; `lstat` is probed (below)
+  console up" on older kernels and under mirshi before 1.12.1.
+  Decoration and link targets (v1.8.1) need darshana's
+  `tty_isatty_is_per_fd()` to be 1 as well, so they are off on the
+  fallback; sanitization keys on `tty_isatty` alone, so on the fallback a
+  redirected listing is sanitized. Opposite defaults, each failing safe. The agnos grid width
+  is the console's, or an emulator window's own once the emulator has set
+  its size (v1.9.0, agnos ≥ 1.57.17). agnos also has a stub `fstat`;
+  `lstat` is probed (below)
   ([`../architecture/002-agnos-fs-abi-split.md`](../architecture/002-agnos-fs-abi-split.md)).
+- **agnos resolves `..` as text, before links** (v1.9.0): `link/..` is
+  the directory holding `link` there, and the parent of what it points to
+  on Linux. That holds for a relative path; an absolute one is not
+  cleaned. `_git_make_absolute` follows the target's rule, or `--git`
+  would judge one directory and list another. A path argument's own name
+  is the cleaned path's last component there, never the last one typed:
+  `link/.` is `link`. The working directory needs
+  agnos ≥ 1.57.18; before it a relative path has a `--git` column only
+  when it names the top of a worktree.
 - **CI runs on uutils coreutils** (ubuntu-26.04: `date`, `od`, `touch`,
-  `stat`… are the Rust ports). In a `run:` block (bash, pipefail) never
+  `stat`… are the Rust ports). In a `run:` block never
   end a pipe from a coreutils producer with `grep -q` / `head`: uutils
-  writes as it goes and dies of SIGPIPE, which fails a positive check
-  and can silently pass a negative one — use `grep … > /dev/null`. An
+  writes as it goes and dies of SIGPIPE, which under pipefail fails a
+  positive check and can silently pass a negative one — use
+  `grep … > /dev/null`. GitHub's default for a block without `shell:` is
+  `bash -e`, with no pipefail; the blocks here hold either way. An
   oracle that must be GNU says so by name (`tests/tz-parity.sh` →
   `gnudate`). Replay CI in an `ubuntu:26.04` container to see it.
 - **Stat errors are reported once, by whoever lstats** (v1.7.0). The
@@ -313,10 +345,10 @@ decoration in CI (mirshi #102 / #110 / #111). Then 2.0.
   twice or not at all. `emit_stat_error` is a no-op on agnos unless
   `d_lstat` is lstat#102 (`d_has_lstat() == 1`).
 - **agnos lstat is probed, not assumed** (v1.8.0, walk.cyr). Under
-  mirshi the probe prints `mirshi: ENOSYS agnos#102 -> -1` on stderr —
+  mirshi before 1.13.0 the probe prints `mirshi: ENOSYS agnos#102 -> -1` on stderr —
   once per process, more when the first entries probed are broken links
   (both calls fail, nothing is decided). Classify it out of an agnos
-  A/B like darshana's `#110` line. On FAT / exFAT agnos can stat
+  A/B like the other `ENOSYS` lines. On FAT / exFAT agnos can stat
   nothing (#33 and #102 serve ext2 and ZFS), so a listing there that
   needs the stat reports every entry.
 - **Generated tables**: edit `icons/default.cyml` / `mime/default.cyml`,
@@ -332,7 +364,7 @@ decoration in CI (mirshi #102 / #110 / #111). Then 2.0.
   uses getdents (#29), which is what darshini wants.
 - **Include order is convention, not a compiler requirement.** cycc
   resolves a call to a function defined later — in the same file or a
-  later include (probed on 6.7.9 at v1.4.1, and on 6.7.18); older
+  later include (probed on 6.7.9 at v1.4.1, on 6.7.18 and 6.7.24); older
   comments in the tree claimed otherwise. `main.cyr` keeps dependency
   order for readability.
   The compiler does reject an arity mismatch, so a signature change

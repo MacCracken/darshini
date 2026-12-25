@@ -1,7 +1,8 @@
 #!/bin/sh
 # tz-standalone.sh — src/tz.cyr builds and works with no other darshini file (v1.8.2).
 #
-# commandress pins src/tz.cyr alone as a source dep. darshini compiles that
+# src/tz.cyr can be pinned alone as a source dep (commandress did, 1.5.1 to
+# 1.7.1), and its header promises that for all of 1.x. darshini compiles that
 # file beside everything else, so its own build cannot notice a call to
 # walk.cyr or a constant from it creeping in: the break would first show
 # in the consumer, against a tag. This does what the consumer does. In a
@@ -16,8 +17,8 @@
 #
 # agnos and aarch64 run where they can: aarch64 under qemu-aarch64 when it
 # is installed, agnos under mirshi when MIRSHI names its binary. mirshi
-# gives a child no environment at all, so TZ cannot be set there: the agnos
-# run covers a root with no zone database (UTC) and one with an
+# passes none of the caller's environment on, so TZ cannot be set there: the
+# agnos run covers a root with no zone database (UTC) and one with an
 # /etc/localtime (the unset-TZ path).
 #
 # Usage (from the repository root):

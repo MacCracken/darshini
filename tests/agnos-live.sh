@@ -1,19 +1,21 @@
 #!/bin/sh
 # agnos-live.sh — darshini's agnos build on a real agnos kernel, in QEMU (v1.8.0).
 #
-# mirshi 1.11.3 has no lstat#102, so CI's agnos runs exercise only the
-# stat#33 fallback. This boots agnos itself: it builds tests/agnos_live.cyr
-# and darshini with `--agnos`, seeds them (the driver as /bin/agnsh, init)
-# with a fixture on an ext2 root next to an agnos kernel and gnoboot, boots
-# the image in QEMU, and scores the driver's output from the serial log
-# (agnos writes the console to COM1). The image recipe is darshana's
-# scripts/agnos-live.sh, which is agnos's own (scripts/harness/tty-test.py).
+# CI runs the agnos build under mirshi, which has no terminal emulator
+# window and starts a program in the root directory. This boots agnos
+# itself: it builds tests/agnos_live.cyr and darshini with `--agnos`, seeds
+# them (the driver as /bin/agnsh, init) with a fixture on an ext2 root next
+# to an agnos kernel and gnoboot, boots the image in QEMU, and scores the
+# driver's output from the serial log (agnos writes the console to COM1).
+# The image recipe is darshana's scripts/agnos-live.sh, which is agnos's own
+# (scripts/harness/tty-test.py).
 #
 # Not a CI gate: it needs an agnos kernel build, which a runner does not
 # have. A release step, like the Raspberry Pi run (state.md).
 #
 # Inputs, read and never modified:
-#   AGNOS_KERNEL  default ${SIBLINGS_ROOT:-..}/agnos/build/agnos (>= 1.56.53, lstat#102)
+#   AGNOS_KERNEL  default ${SIBLINGS_ROOT:-..}/agnos/build/agnos (>= 1.57.18: a working
+#                 directory per process; a window's size came with 1.57.17)
 #   GNOBOOT_EFI   default ${SIBLINGS_ROOT:-..}/gnoboot/build/BOOTX64.EFI
 #   OVMF          the edk2 / OVMF firmware the distribution installs
 #   LIVE_REF_BIN  optional: an older darshini agnos build (before v1.8.1),
@@ -32,10 +34,10 @@ SIB="${SIBLINGS_ROOT:-$ROOT/..}"
 KERNEL="${AGNOS_KERNEL:-$SIB/agnos/build/agnos}"
 EFI="${GNOBOOT_EFI:-$SIB/gnoboot/build/BOOTX64.EFI}"
 TIMEOUT="${LIVE_TIMEOUT:-120}"
-MIN_AGNOS="1.56.53"
+MIN_AGNOS="1.57.18"
 # The driver's assertion total, pinned: a count that moves by itself is a
 # check that stopped running. (LIVE_REF_BIN adds a console segment, below.)
-EXPECT_LIVE=30
+EXPECT_LIVE=54
 
 void() { echo "agnos-live: VOID — $1 (nothing was measured)" >&2; exit 2; }
 fail() { echo "agnos-live: FAIL — $1" >&2; exit 1; }
@@ -43,7 +45,7 @@ fail() { echo "agnos-live: FAIL — $1" >&2; exit 1; }
 [ -f "$KERNEL" ] || void "no agnos kernel at $KERNEL (set AGNOS_KERNEL)"
 [ -f "$EFI" ] || void "no gnoboot at $EFI (set GNOBOOT_EFI)"
 [ -z "${LIVE_REF_BIN:-}" ] || [ -f "$LIVE_REF_BIN" ] || void "no reference build at $LIVE_REF_BIN"
-for t in cyrius qemu-system-x86_64 parted sgdisk mformat mmd mcopy mkfs.ext2 strings python3; do
+for t in cyrius qemu-system-x86_64 parted mformat mmd mcopy mkfs.ext2 strings python3 git; do
     command -v "$t" >/dev/null 2>&1 || void "$t is not installed"
 done
 OVMF_CODE=""; OVMF_VARS=""
@@ -60,7 +62,7 @@ done
 KVER=$(strings "$KERNEL" | grep -m1 -oE 'AGNOS kernel v[0-9]+\.[0-9]+\.[0-9]+' | sed 's/.* v//')
 [ -n "$KVER" ] || void "cannot read the kernel version from $KERNEL"
 [ "$(printf '%s\n%s\n' "$MIN_AGNOS" "$KVER" | sort -V | head -1)" = "$MIN_AGNOS" ] \
-    || void "agnos $KVER predates $MIN_AGNOS, which added lstat#102"
+    || void "agnos $KVER predates $MIN_AGNOS, which added a working directory"
 echo "agnos-live: kernel v$KVER ($KERNEL)"
 
 WORK="$ROOT/build/agnos-live"
@@ -71,7 +73,7 @@ cyrius build --agnos tests/agnos_live.cyr "$WORK/seed/bin/agnsh" > "$WORK/build.
     || fail "the --agnos driver build failed (see $WORK/build.log)"
 cyrius build --agnos src/main.cyr "$WORK/seed/bin/darshini" >> "$WORK/build.log" 2>&1 \
     || fail "the --agnos darshini build failed (see $WORK/build.log)"
-grep -qiE '[1-9][0-9]* warnings?' "$WORK/build.log" && fail "an --agnos build warned (see $WORK/build.log)"
+grep -q 'warning:' "$WORK/build.log" && fail "an --agnos build warned (see $WORK/build.log)"
 [ -n "${LIVE_REF_BIN:-}" ] && cp "$LIVE_REF_BIN" "$WORK/seed/bin/darshini-ref"
 
 # The fixture: a file, an executable, a directory with one entry, and links
@@ -96,12 +98,35 @@ for dp, dns, fns in os.walk(fx, topdown=False):
 os.utime(fx, (T, T))
 EOF
 
+# Two repositories for `--git`, made by git itself: /repo, and /other whose
+# tracked link leads into /repo by an absolute path. The index records each
+# file's mtime and size, which mkfs.ext2 -d carries over.
+gitq() {
+    _at="$1"; shift
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        git -C "$_at" -c user.name=ci -c user.email=ci@ci -c init.defaultBranch=main "$@"
+}
+R="$WORK/seed/repo"; O="$WORK/seed/other"
+mkdir -p "$R/src" "$R/lib" "$O"
+echo 'int m;' > "$R/src/main.c"
+echo 'int l;' > "$R/lib/l.c"
+ln -s ../lib "$R/src/lk_d"
+ln -s /repo/src "$O/to_src"
+find "$R" "$O" -exec touch -h -d @1700000000 {} +
+for r in "$R" "$O"; do
+    { gitq "$r" init -q && gitq "$r" add -A && gitq "$r" commit -qm fixture; } \
+        || void "cannot build the git fixture"
+done
+echo 'int n;' > "$R/src/new.c"
+
 # ESP 1-33 MiB (gnoboot + kernel), ext2 33-100 MiB seeded with the driver.
+# parted gives the ext2 partition the Linux-filesystem type by itself. An
+# `sgdisk -t 2:8300` used to set it again, and sgdisk ends in a machine-wide
+# sync(2), which waits for every filesystem the host has mounted.
 IMG="$WORK/live.img"
 run() { "$@" > /dev/null 2>> "$WORK/image.log" || fail "image step failed: $* (see $WORK/image.log)"; }
 run dd if=/dev/zero of="$IMG" bs=1M count=128 status=none
 run parted -s "$IMG" mklabel gpt mkpart ESP fat32 1MiB 33MiB set 1 esp on mkpart agnos-fs ext2 33MiB 100MiB
-run sgdisk -t 2:8300 "$IMG"
 run mformat -i "$IMG@@1048576" -F
 run mmd -i "$IMG@@1048576" ::EFI ::EFI/BOOT ::boot
 run mcopy -i "$IMG@@1048576" "$EFI" ::EFI/BOOT/BOOTX64.EFI
